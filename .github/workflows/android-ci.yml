@@ -1,85 +1,116 @@
-name: Smart PDF AI CI
+
+name: Smart PDF AI - Android CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
-    name: Build, Test & Lint Debug APK
+    name: Build, Test, Lint and Package APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
 
-      - name: Validate Gradle wrapper files
+      - name: Install required Android SDK packages
         run: |
-          test -f gradlew || echo "Note: gradlew not committed; checking gradle-wrapper.properties"
-          test -f gradle/wrapper/gradle-wrapper.properties
-          cat gradle/wrapper/gradle-wrapper.properties
+          sdkmanager --install \
+            "platforms;android-36" \
+            "platforms;android-36-ext1" \
+            "build-tools;36.0.0" \
+            "platform-tools"
+          yes | sdkmanager --licenses
 
-      - name: Ensure CI debug keystore if absent
+      - name: Validate project and Gradle configuration
+        run: |
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          test -f gradle/wrapper/gradle-wrapper.properties
+          grep -q "gradle-9.3.1" gradle/wrapper/gradle-wrapper.properties
+          echo "Project structure validated."
+
+      - name: Create CI-only debug signing key
         run: |
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkey -v -keystore debug.keystore \
-                -alias androiddebugkey \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -storepass android -keypass android \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Setup Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
-      - name: Run Unit & Robolectric Tests
-        run: gradle :app:testDebugUnitTest --stacktrace
+      - name: Verify Gradle and Android SDK
+        run: |
+          gradle --version
+          sdkmanager --list_installed
+
+      - name: Run unit and Robolectric tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Run Android Lint
-        run: gradle :app:lintDebug --stacktrace
+        run: gradle :app:lintDebug --no-daemon --stacktrace
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Verify APK & Calculate SHA-256 Checksum
+      - name: Verify APK and calculate checksum
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK_PATH"
-          ls -lh "$APK_PATH"
-          sha256sum "$APK_PATH" | tee app-debug.apk.sha256
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          mkdir -p build-verification
+          cp "$APK" build-verification/Smart-PDF-AI-debug.apk
+          sha256sum build-verification/Smart-PDF-AI-debug.apk \
+            | tee build-verification/SHA256SUMS.txt
+          ls -lh build-verification/
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK
+        if: success()
         uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: smart-pdf-ai-debug-apk
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app-debug.apk.sha256
+          name: Smart-PDF-AI-Debug-APK
+          path: build-verification/
           if-no-files-found: error
+          retention-days: 14
 
-      - name: Upload Test and Lint Reports
-        uses: actions/upload-artifact@v4
+      - name: Upload test and lint reports
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: smart-pdf-ai-reports
+          name: Smart-PDF-AI-Test-Reports
           path: |
-            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/tests/
             app/build/reports/lint-results-debug.*
           if-no-files-found: warn
+          retention-days: 14
