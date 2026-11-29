@@ -1,0 +1,6 @@
+{
+  "name": "Smart PDF AI",
+  "description": "Professional PDF reader and stylus annotator with medical study mode, Arabic-English translation, TTS pronunciation, floating smart assistant, calendar extraction, and owner PIN access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

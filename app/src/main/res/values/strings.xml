@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Smart PDF AI</string>
+    <string name="process_text_label">Smart PDF AI</string>
+    <string name="accessibility_service_description">Optional helper that lets you capture currently focused text when you tap the Smart PDF AI floating assistant shortcut. Never collects background activity.</string>
+    <string name="floating_channel_name">Smart PDF Floating Assistant</string>
+    <string name="floating_channel_desc">Keeps the floating translation and reading shortcut active</string>
+    <string name="floating_notification_title">Smart PDF Floating Assistant Active</string>
+    <string name="floating_notification_text">Tap to open Smart PDF AI or use the floating shortcut</string>
+    <string name="ai_medical_disclaimer">AI-generated explanation — not verified clinical guidance. Always confirm against primary clinical references.</string>
+</resources>
