@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,12 +24,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.ArrowOutward
@@ -35,8 +39,7 @@ import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Draw
@@ -47,20 +50,22 @@ import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -84,9 +89,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AnnotationType
@@ -112,6 +122,8 @@ private val penColorPalette =
     0xFFD97706L,
     0xFF7C3AEDL,
     0xFF0F172AL,
+    0xFFBE185DL,
+    0xFF4338CAL,
   )
 
 private val highlighterPalette =
@@ -121,10 +133,12 @@ private val highlighterPalette =
     0x806EE7B7L,
     0x80FCA5A5L,
     0x80FDBA74L,
+    0x80DDD6FEL,
   )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TwoRowStylusToolbar(
+fun SingleRowStylusToolbar(
   activeTool: ReaderTool,
   activeShapeType: ShapeType,
   penPresets: List<PenPreset>,
@@ -136,6 +150,8 @@ fun TwoRowStylusToolbar(
   canUndo: Boolean,
   canRedo: Boolean,
   hasLassoSelection: Boolean,
+  isArabic: Boolean = false,
+  modifier: Modifier = Modifier,
   onSelectTool: (ReaderTool) -> Unit,
   onSelectShapeType: (ShapeType) -> Unit,
   onUpdatePenPreset: (Int, PenPreset) -> Unit,
@@ -150,212 +166,244 @@ fun TwoRowStylusToolbar(
   var editingHighlighter by remember { mutableStateOf(false) }
   var showShapePicker by remember { mutableStateOf(false) }
 
+  val activePenSlot =
+    when (activeTool) {
+      ReaderTool.PEN_1 -> 0
+      ReaderTool.PEN_2 -> 1
+      ReaderTool.PEN_3 -> 2
+      ReaderTool.PEN_4 -> 3
+      else -> null
+    }
+
   Surface(
     tonalElevation = 4.dp,
     shadowElevation = 4.dp,
-    color = MaterialTheme.colorScheme.surface,
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
     shape = RoundedCornerShape(16.dp),
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    modifier = modifier.fillMaxWidth().testTag("stylus_single_row_toolbar"),
   ) {
-    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      // ROW 1: Navigation, 4 Independent Pens, Highlighter, Eraser, Lasso
-      LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        item {
-          ToolIconButton(
-            icon = Icons.Default.PanTool,
-            contentDescription = "Pan & Navigate",
-            selected = activeTool == ReaderTool.PAN_SELECT,
-            testTag = "tool_pan",
-            onClick = { onSelectTool(ReaderTool.PAN_SELECT) },
-          )
-        }
-        items(penPresets, key = { it.slotIndex }) { preset ->
-          val tool =
-            when (preset.slotIndex) {
-              0 -> ReaderTool.PEN_1
-              1 -> ReaderTool.PEN_2
-              2 -> ReaderTool.PEN_3
-              else -> ReaderTool.PEN_4
+    LazyRow(
+      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.testTag("stylus_toolbar_list"),
+    ) {
+      // Group 1: Pan / Hand
+      item(key = "pan") {
+        ToolIconButton(
+          icon = Icons.Default.PanTool,
+          contentDescription = if (isArabic) "تحريك وتصفح" else "Pan & Navigate",
+          selected = activeTool == ReaderTool.PAN_SELECT,
+          testTag = "tool_pan",
+          onClick = { onSelectTool(ReaderTool.PAN_SELECT) },
+        )
+      }
+
+      item(key = "div_1") { ToolbarDivider() }
+
+      // Group 2: 4 Independent Pens + Pen Customization
+      items(penPresets, key = { "pen_${it.slotIndex}" }) { preset ->
+        val tool =
+          when (preset.slotIndex) {
+            0 -> ReaderTool.PEN_1
+            1 -> ReaderTool.PEN_2
+            2 -> ReaderTool.PEN_3
+            else -> ReaderTool.PEN_4
+          }
+        val isSelected = activeTool == tool
+        PenSlotButton(
+          preset = preset,
+          selected = isSelected,
+          testTag = "tool_pen_${preset.slotIndex + 1}",
+          onClick = {
+            if (isSelected) {
+              editingPenSlot = preset.slotIndex
+            } else {
+              onSelectTool(tool)
             }
-          val isSelected = activeTool == tool
-          PenSlotButton(
-            preset = preset,
-            selected = isSelected,
-            testTag = "tool_pen_${preset.slotIndex + 1}",
-            onClick = {
-              if (isSelected) {
-                editingPenSlot = preset.slotIndex
-              } else {
-                onSelectTool(tool)
-              }
-            },
-          )
-        }
-        item {
+          },
+        )
+      }
+
+      item(key = "customize_pen") {
+        ToolIconButton(
+          icon = Icons.Default.Tune,
+          contentDescription = if (isArabic) "تخصيص القلم" else "Customize Pen",
+          selected = false,
+          testTag = "tool_customize_pen",
+          onClick = {
+            if (activeTool == ReaderTool.HIGHLIGHTER) {
+              editingHighlighter = true
+            } else {
+              editingPenSlot = activePenSlot ?: 0
+            }
+          },
+        )
+      }
+
+      item(key = "div_2") { ToolbarDivider() }
+
+      // Group 3: Highlighter, Underline, Strikethrough, Shapes
+      item(key = "highlighter") {
+        ToolIconButton(
+          icon = Icons.Default.BorderColor,
+          contentDescription = if (isArabic) "قلم التظليل" else "Highlighter",
+          selected = activeTool == ReaderTool.HIGHLIGHTER,
+          tintOverride = Color(highlighterColorArgb).copy(alpha = 1f),
+          testTag = "tool_highlighter",
+          onClick = {
+            if (activeTool == ReaderTool.HIGHLIGHTER) editingHighlighter = true
+            else onSelectTool(ReaderTool.HIGHLIGHTER)
+          },
+        )
+      }
+      item(key = "underline") {
+        ToolIconButton(
+          icon = Icons.Default.FormatUnderlined,
+          contentDescription = if (isArabic) "تسطير" else "Underline",
+          selected = activeTool == ReaderTool.UNDERLINE,
+          testTag = "tool_underline",
+          onClick = { onSelectTool(ReaderTool.UNDERLINE) },
+        )
+      }
+      item(key = "strikethrough") {
+        ToolIconButton(
+          icon = Icons.Default.FormatStrikethrough,
+          contentDescription = if (isArabic) "يتوسطه خط" else "Strike-through",
+          selected = activeTool == ReaderTool.STRIKETHROUGH,
+          testTag = "tool_strikethrough",
+          onClick = { onSelectTool(ReaderTool.STRIKETHROUGH) },
+        )
+      }
+      item(key = "shape") {
+        ToolIconButton(
+          icon = Icons.Default.Category,
+          contentDescription =
+            if (isArabic) "أشكال (${activeShapeType.label})" else "Shape (${activeShapeType.label})",
+          selected = activeTool == ReaderTool.SHAPE,
+          testTag = "tool_shape",
+          onClick = {
+            if (activeTool == ReaderTool.SHAPE) showShapePicker = true
+            else onSelectTool(ReaderTool.SHAPE)
+          },
+        )
+      }
+
+      item(key = "div_3") { ToolbarDivider() }
+
+      // Group 4: Text Comment, Sticky Note, Lasso, Eraser, Delete Selection
+      item(key = "text_comment") {
+        ToolIconButton(
+          icon = Icons.Default.AddComment,
+          contentDescription = if (isArabic) "تعليق نصي" else "Text Comment",
+          selected = activeTool == ReaderTool.TEXT_COMMENT,
+          testTag = "tool_text_comment",
+          onClick = { onSelectTool(ReaderTool.TEXT_COMMENT) },
+        )
+      }
+      item(key = "sticky_note") {
+        ToolIconButton(
+          icon = Icons.AutoMirrored.Filled.StickyNote2,
+          contentDescription = if (isArabic) "ملاحظة لاصقة" else "Sticky Note",
+          selected = activeTool == ReaderTool.STICKY_NOTE,
+          testTag = "tool_sticky_note",
+          onClick = { onSelectTool(ReaderTool.STICKY_NOTE) },
+        )
+      }
+      item(key = "lasso") {
+        ToolIconButton(
+          icon = Icons.Default.Gesture,
+          contentDescription = if (isArabic) "تحديد بالحبل" else "Lasso Select & Move",
+          selected = activeTool == ReaderTool.LASSO,
+          testTag = "tool_lasso",
+          onClick = { onSelectTool(ReaderTool.LASSO) },
+        )
+      }
+      item(key = "eraser") {
+        ToolIconButton(
+          icon = Icons.Default.AutoFixNormal,
+          contentDescription = if (isArabic) "ممحاة" else "Eraser",
+          selected = activeTool == ReaderTool.ERASER,
+          testTag = "tool_eraser",
+          onClick = { onSelectTool(ReaderTool.ERASER) },
+        )
+      }
+      if (hasLassoSelection) {
+        item(key = "delete_selected") {
           ToolIconButton(
-            icon = Icons.Default.BorderColor,
-            contentDescription = "Highlighter",
-            selected = activeTool == ReaderTool.HIGHLIGHTER,
-            tintOverride = Color(highlighterColorArgb).copy(alpha = 1f),
-            testTag = "tool_highlighter",
-            onClick = {
-              if (activeTool == ReaderTool.HIGHLIGHTER) editingHighlighter = true
-              else onSelectTool(ReaderTool.HIGHLIGHTER)
-            },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.AutoFixNormal,
-            contentDescription = "Eraser",
-            selected = activeTool == ReaderTool.ERASER,
-            testTag = "tool_eraser",
-            onClick = { onSelectTool(ReaderTool.ERASER) },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.Gesture,
-            contentDescription = "Lasso Select & Move",
-            selected = activeTool == ReaderTool.LASSO,
-            testTag = "tool_lasso",
-            onClick = { onSelectTool(ReaderTool.LASSO) },
+            icon = Icons.Default.DeleteSweep,
+            contentDescription = if (isArabic) "حذف المحدد" else "Delete Selected Annotations",
+            selected = true,
+            tintOverride = MaterialTheme.colorScheme.error,
+            testTag = "tool_delete_selected",
+            onClick = onDeleteSelected,
           )
         }
       }
 
-      // ROW 2: Shapes, Underline, Strike, Text Comment, Sticky Note, Undo/Redo, Palm & Scroll Lock
-      LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        item {
-          ToolIconButton(
-            icon = Icons.Default.Category,
-            contentDescription = "Shape (${activeShapeType.label})",
-            selected = activeTool == ReaderTool.SHAPE,
-            testTag = "tool_shape",
-            onClick = {
-              if (activeTool == ReaderTool.SHAPE) showShapePicker = true
-              else onSelectTool(ReaderTool.SHAPE)
+      item(key = "div_4") { ToolbarDivider() }
+
+      // Group 5: Undo / Redo
+      item(key = "undo") {
+        ToolIconButton(
+          icon = Icons.AutoMirrored.Filled.Undo,
+          contentDescription = if (isArabic) "تراجع" else "Undo",
+          selected = false,
+          enabled = canUndo,
+          testTag = "tool_undo",
+          onClick = onUndo,
+        )
+      }
+      item(key = "redo") {
+        ToolIconButton(
+          icon = Icons.AutoMirrored.Filled.Redo,
+          contentDescription = if (isArabic) "إعادة" else "Redo",
+          selected = false,
+          enabled = canRedo,
+          testTag = "tool_redo",
+          onClick = onRedo,
+        )
+      }
+
+      item(key = "div_5") { ToolbarDivider() }
+
+      // Group 6: Palm Rejection & Scroll Lock
+      item(key = "palm_rejection") {
+        ToolIconButton(
+          icon = Icons.Default.Draw,
+          contentDescription =
+            if (stylusOnlyPalmRejection) {
+              if (isArabic) "رفض راحة اليد مفعّل (قلم فقط)" else "Stylus-Only Palm Rejection ON"
+            } else {
+              if (isArabic) "الكتابة بالقلم واللمس" else "Stylus + Touch Ink"
             },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.FormatUnderlined,
-            contentDescription = "Underline",
-            selected = activeTool == ReaderTool.UNDERLINE,
-            testTag = "tool_underline",
-            onClick = { onSelectTool(ReaderTool.UNDERLINE) },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.FormatStrikethrough,
-            contentDescription = "Strike-through",
-            selected = activeTool == ReaderTool.STRIKETHROUGH,
-            testTag = "tool_strikethrough",
-            onClick = { onSelectTool(ReaderTool.STRIKETHROUGH) },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.AddComment,
-            contentDescription = "Text Comment",
-            selected = activeTool == ReaderTool.TEXT_COMMENT,
-            testTag = "tool_text_comment",
-            onClick = { onSelectTool(ReaderTool.TEXT_COMMENT) },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.StickyNote2,
-            contentDescription = "Sticky Note",
-            selected = activeTool == ReaderTool.STICKY_NOTE,
-            testTag = "tool_sticky_note",
-            onClick = { onSelectTool(ReaderTool.STICKY_NOTE) },
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.AutoMirrored.Filled.Undo,
-            contentDescription = "Undo",
-            selected = false,
-            enabled = canUndo,
-            testTag = "tool_undo",
-            onClick = onUndo,
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.AutoMirrored.Filled.Redo,
-            contentDescription = "Redo",
-            selected = false,
-            enabled = canRedo,
-            testTag = "tool_redo",
-            onClick = onRedo,
-          )
-        }
-        if (hasLassoSelection) {
-          item {
-            ToolIconButton(
-              icon = Icons.Default.DeleteSweep,
-              contentDescription = "Delete Selected Annotations",
-              selected = true,
-              tintOverride = MaterialTheme.colorScheme.error,
-              testTag = "tool_delete_selected",
-              onClick = onDeleteSelected,
-            )
-          }
-        }
-        item {
-          ToolIconButton(
-            icon = Icons.Default.Draw,
-            contentDescription = if (stylusOnlyPalmRejection) "Stylus-Only Palm Rejection ON" else "Stylus + Touch Ink",
-            selected = stylusOnlyPalmRejection,
-            testTag = "tool_palm_rejection",
-            onClick = onTogglePalmRejection,
-          )
-        }
-        item {
-          ToolIconButton(
-            icon = if (scrollLockedForWriting) Icons.Default.Lock else Icons.Default.LockOpen,
-            contentDescription = if (scrollLockedForWriting) "Page Scroll Locked While Writing" else "Page Scroll Unlocked",
-            selected = scrollLockedForWriting,
-            testTag = "tool_scroll_lock",
-            onClick = onToggleScrollLock,
-          )
-        }
-        if (activeTool in listOf(ReaderTool.PEN_1, ReaderTool.PEN_2, ReaderTool.PEN_3, ReaderTool.PEN_4)) {
-          item {
-            val slotIdx =
-              when (activeTool) {
-                ReaderTool.PEN_1 -> 0
-                ReaderTool.PEN_2 -> 1
-                ReaderTool.PEN_3 -> 2
-                else -> 3
-              }
-            ToolIconButton(
-              icon = Icons.Default.Tune,
-              contentDescription = "Customize Active Pen",
-              selected = false,
-              testTag = "tool_customize_pen",
-              onClick = { editingPenSlot = slotIdx },
-            )
-          }
-        }
+          selected = stylusOnlyPalmRejection,
+          testTag = "tool_palm_rejection",
+          onClick = onTogglePalmRejection,
+        )
+      }
+      item(key = "scroll_lock") {
+        ToolIconButton(
+          icon = if (scrollLockedForWriting) Icons.Default.Lock else Icons.Default.LockOpen,
+          contentDescription =
+            if (scrollLockedForWriting) {
+              if (isArabic) "قفل التمرير أثناء الكتابة" else "Page Scroll Locked While Writing"
+            } else {
+              if (isArabic) "التمرير مفتوح" else "Page Scroll Unlocked"
+            },
+          selected = scrollLockedForWriting,
+          testTag = "tool_scroll_lock",
+          onClick = onToggleScrollLock,
+        )
       }
     }
   }
 
   editingPenSlot?.let { slotIdx ->
-    val preset = penPresets[slotIdx]
-    IndependentPenConfigDialog(
+    val preset = penPresets.getOrNull(slotIdx) ?: penPresets.first()
+    PenCustomizationBottomSheet(
       preset = preset,
+      isArabic = isArabic,
       onDismiss = { editingPenSlot = null },
       onSave = { updated ->
         onUpdatePenPreset(slotIdx, updated)
@@ -365,10 +413,11 @@ fun TwoRowStylusToolbar(
   }
 
   if (editingHighlighter) {
-    HighlighterConfigDialog(
+    HighlighterCustomizationBottomSheet(
       colorArgb = highlighterColorArgb,
       thicknessDp = highlighterThicknessDp,
       opacity = highlighterOpacity,
+      isArabic = isArabic,
       onDismiss = { editingHighlighter = false },
       onSave = { c, t, o ->
         onUpdateHighlighter(c, t, o)
@@ -378,27 +427,24 @@ fun TwoRowStylusToolbar(
   }
 
   if (showShapePicker) {
-    AlertDialog(
-      onDismissRequest = { showShapePicker = false },
-      title = { Text("Select Shape") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          ShapeType.entries.forEach { shape ->
-            FilterChip(
-              selected = activeShapeType == shape,
-              onClick = {
-                onSelectShapeType(shape)
-                showShapePicker = false
-              },
-              label = { Text(shape.label) },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
+    ShapePickerBottomSheet(
+      activeShapeType = activeShapeType,
+      isArabic = isArabic,
+      onDismiss = { showShapePicker = false },
+      onSelect = { shape ->
+        onSelectShapeType(shape)
+        showShapePicker = false
       },
-      confirmButton = { TextButton(onClick = { showShapePicker = false }) { Text("Close") } },
     )
   }
+}
+
+@Composable
+private fun ToolbarDivider() {
+  VerticalDivider(
+    modifier = Modifier.height(26.dp).padding(horizontal = 2.dp),
+    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+  )
 }
 
 @Composable
@@ -408,37 +454,50 @@ private fun PenSlotButton(
   testTag: String,
   onClick: () -> Unit,
 ) {
-  val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-  val border = if (selected) Color(preset.colorArgb) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+  val bg by
+    animateColorAsState(
+      targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+      label = "penBg",
+    )
+  val borderColor =
+    if (selected) Color(preset.colorArgb)
+    else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+
   Surface(
     shape = RoundedCornerShape(12.dp),
     color = bg,
     modifier =
       Modifier.size(48.dp)
-        .border(if (selected) 2.dp else 1.dp, border, RoundedCornerShape(12.dp))
+        .minimumInteractiveComponentSize()
+        .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
         .testTag(testTag)
-        .clickable(onClick = onClick),
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = "${preset.name} (${preset.penStyle.label})" },
   ) {
     Box(contentAlignment = Alignment.Center) {
       Icon(
-        imageVector =
-          when (preset.penStyle) {
-            PenStyle.FOUNTAIN -> Icons.Default.Create
-            PenStyle.BALLPOINT -> Icons.Default.Edit
-            PenStyle.MARKER -> Icons.Default.Brush
-            PenStyle.CALLIGRAPHY -> Icons.Default.ArrowOutward
-          },
-        contentDescription = "${preset.name} (${preset.penStyle.label})",
-        tint = Color(preset.colorArgb),
-        modifier = Modifier.size(22.dp),
+        imageVector = iconForPenStyle(preset.penStyle),
+        contentDescription = null,
+        tint = Color(preset.colorArgb).copy(alpha = preset.opacity.coerceIn(0.4f, 1f)),
+        modifier = Modifier.size(20.dp),
       )
+      // Bottom color & thickness dot
       Box(
         modifier =
           Modifier.align(Alignment.BottomEnd)
             .padding(4.dp)
-            .size(10.dp)
+            .size((6f + (preset.thicknessDp / 3f)).coerceIn(7f, 11f).dp)
             .clip(CircleShape)
             .background(Color(preset.colorArgb))
+            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+      )
+      // Slot badge number
+      Text(
+        text = "${preset.slotIndex + 1}",
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 2.dp),
       )
     }
   }
@@ -454,11 +513,11 @@ private fun ToolIconButton(
   testTag: String,
   onClick: () -> Unit,
 ) {
-  val bg =
-    when {
-      selected -> MaterialTheme.colorScheme.primaryContainer
-      else -> Color.Transparent
-    }
+  val bg by
+    animateColorAsState(
+      targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+      label = "toolBg",
+    )
   val tint =
     when {
       !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
@@ -471,120 +530,346 @@ private fun ToolIconButton(
     color = bg,
     modifier =
       Modifier.size(48.dp)
+        .minimumInteractiveComponentSize()
         .testTag(testTag)
-        .clickable(enabled = enabled, onClick = onClick),
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
   ) {
     Box(contentAlignment = Alignment.Center) {
-      Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+      Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(21.dp))
     }
   }
 }
 
+private fun iconForPenStyle(style: PenStyle): ImageVector =
+  when (style) {
+    PenStyle.FOUNTAIN -> Icons.Default.Create
+    PenStyle.BALLPOINT -> Icons.Default.Edit
+    PenStyle.MARKER -> Icons.Default.Brush
+    PenStyle.CALLIGRAPHY -> Icons.Default.ArrowOutward
+  }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IndependentPenConfigDialog(
+private fun PenCustomizationBottomSheet(
   preset: PenPreset,
+  isArabic: Boolean,
   onDismiss: () -> Unit,
   onSave: (PenPreset) -> Unit,
 ) {
-  var colorArgb by remember(preset.slotIndex) { mutableStateOf(preset.colorArgb) }
-  var thickness by remember(preset.slotIndex) { mutableFloatStateOf(preset.thicknessDp) }
-  var opacity by remember(preset.slotIndex) { mutableFloatStateOf(preset.opacity) }
-  var style by remember(preset.slotIndex) { mutableStateOf(preset.penStyle) }
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var colorArgb by remember(preset.slotIndex, preset) { mutableStateOf(preset.colorArgb) }
+  var thickness by remember(preset.slotIndex, preset) { mutableFloatStateOf(preset.thicknessDp) }
+  var opacity by remember(preset.slotIndex, preset) { mutableFloatStateOf(preset.opacity) }
+  var style by remember(preset.slotIndex, preset) { mutableStateOf(preset.penStyle) }
 
-  AlertDialog(
+  ModalBottomSheet(
     onDismissRequest = onDismiss,
-    title = { Text("Pen ${preset.slotIndex + 1} Settings (Independent)") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Color", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          penColorPalette.forEach { argb ->
-            Box(
-              modifier =
-                Modifier.size(34.dp)
-                  .clip(CircleShape)
-                  .background(Color(argb))
-                  .border(
-                    width = if (colorArgb == argb) 3.dp else 1.dp,
-                    color = if (colorArgb == argb) MaterialTheme.colorScheme.primary else Color.Gray,
-                    shape = CircleShape,
-                  )
-                  .clickable { colorArgb = argb }
-            )
-          }
+    sheetState = sheetState,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .widthIn(max = 580.dp)
+          .align(Alignment.CenterHorizontally)
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp)
+          .testTag("pen_customization_sheet"),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      // Header
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column {
+          Text(
+            text =
+              if (isArabic) "تخصيص القلم ${preset.slotIndex + 1}"
+              else "Customize Pen ${preset.slotIndex + 1}",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text =
+              if (isArabic) "إعدادات مستقلة لكل قلم"
+              else "Independent preset — does not affect other pens",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
-        Text("Thickness: ${"%.1f".format(thickness)} dp")
-        Slider(value = thickness, onValueChange = { thickness = it }, valueRange = 1f..14f)
-        Text("Opacity: ${(opacity * 100).roundToInt()}%")
-        Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.2f..1.0f)
-        Text("Pen Type", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          items(PenStyle.entries) { st ->
-            FilterChip(selected = style == st, onClick = { style = st }, label = { Text(st.label) })
-          }
-        }
+        Surface(
+          shape = CircleShape,
+          color = Color(colorArgb).copy(alpha = opacity),
+          modifier = Modifier.size(28.dp).border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
+        ) {}
       }
-    },
-    confirmButton = {
-      Button(onClick = {
-        onSave(
-          preset.copy(
-            colorArgb = colorArgb,
-            thicknessDp = thickness,
+
+      // Live Stroke Preview Canvas
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF8FAFC),
+        tonalElevation = 1.dp,
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(78.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+      ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+          // Subtle ruled baseline
+          drawLine(
+            color = Color(0xFFCBD5E1),
+            start = Offset(0f, size.height * 0.72f),
+            end = Offset(size.width, size.height * 0.72f),
+            strokeWidth = 1.dp.toPx(),
+          )
+          val samplePoints =
+            listOf(
+              NormalizedPoint(0.05f, 0.62f, 0.7f),
+              NormalizedPoint(0.22f, 0.28f, 0.9f),
+              NormalizedPoint(0.42f, 0.68f, 1.0f),
+              NormalizedPoint(0.64f, 0.26f, 0.95f),
+              NormalizedPoint(0.84f, 0.58f, 0.85f),
+              NormalizedPoint(0.95f, 0.42f, 0.75f),
+            )
+          drawPenStyleStroke(
+            points = samplePoints,
+            color = Color(colorArgb),
+            strokeWidthPx = thickness.dp.toPx(),
             opacity = opacity,
             penStyle = style,
+            dashed = false,
           )
-        )
-      }) {
-        Text("Save Pen ${preset.slotIndex + 1}")
+        }
       }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
+
+      // Color Selection
+      Text(if (isArabic) "اللون" else "Ink Color", style = MaterialTheme.typography.labelLarge)
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(penColorPalette, key = { it }) { argb ->
+          val isChosen = colorArgb == argb
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+              Modifier.size(44.dp)
+                .clip(CircleShape)
+                .background(Color(argb))
+                .border(
+                  width = if (isChosen) 3.dp else 1.dp,
+                  color = if (isChosen) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
+                  shape = CircleShape,
+                )
+                .clickable { colorArgb = argb },
+          ) {
+            if (isChosen) {
+              Icon(Icons.Default.Check, contentDescription = "Selected color", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+          }
+        }
+      }
+
+      // Thickness
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(if (isArabic) "السماكة" else "Stroke Thickness", style = MaterialTheme.typography.labelLarge)
+        Text("${"%.1f".format(thickness)} dp", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+      }
+      Slider(
+        value = thickness,
+        onValueChange = { thickness = it },
+        valueRange = 1f..14f,
+        modifier = Modifier.testTag("pen_thickness_slider"),
+      )
+
+      // Opacity
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(if (isArabic) "الشفافية" else "Opacity", style = MaterialTheme.typography.labelLarge)
+        Text("${(opacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+      }
+      Slider(
+        value = opacity,
+        onValueChange = { opacity = it },
+        valueRange = 0.2f..1.0f,
+        modifier = Modifier.testTag("pen_opacity_slider"),
+      )
+
+      // Stroke Style
+      Text(if (isArabic) "نمط القلم" else "Stroke Style", style = MaterialTheme.typography.labelLarge)
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(PenStyle.entries) { st ->
+          FilterChip(
+            selected = style == st,
+            onClick = { style = st },
+            leadingIcon = { Icon(iconForPenStyle(st), contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = { Text(st.label) },
+          )
+        }
+      }
+
+      // Apply / Cancel Actions
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        OutlinedButton(
+          onClick = onDismiss,
+          modifier = Modifier.weight(1f).testTag("pen_config_cancel_btn"),
+        ) {
+          Text(if (isArabic) "إلغاء" else "Cancel")
+        }
+        Button(
+          onClick = {
+            onSave(
+              preset.copy(
+                colorArgb = colorArgb,
+                thicknessDp = thickness,
+                opacity = opacity,
+                penStyle = style,
+              )
+            )
+          },
+          modifier = Modifier.weight(1.3f).testTag("pen_config_save_btn"),
+        ) {
+          Text(if (isArabic) "حفظ القلم ${preset.slotIndex + 1}" else "Apply Pen ${preset.slotIndex + 1}")
+        }
+      }
+    }
+  }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HighlighterConfigDialog(
+private fun HighlighterCustomizationBottomSheet(
   colorArgb: Long,
   thicknessDp: Float,
   opacity: Float,
+  isArabic: Boolean,
   onDismiss: () -> Unit,
   onSave: (Long, Float, Float) -> Unit,
 ) {
-  var c by remember { mutableStateOf(colorArgb) }
-  var t by remember { mutableFloatStateOf(thicknessDp) }
-  var o by remember { mutableFloatStateOf(opacity) }
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var c by remember(colorArgb) { mutableStateOf(colorArgb) }
+  var t by remember(thicknessDp) { mutableFloatStateOf(thicknessDp) }
+  var o by remember(opacity) { mutableFloatStateOf(opacity) }
 
-  AlertDialog(
+  ModalBottomSheet(
     onDismissRequest = onDismiss,
-    title = { Text("Highlighter Settings") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          highlighterPalette.forEach { argb ->
-            Box(
-              modifier =
-                Modifier.size(34.dp)
-                  .clip(CircleShape)
-                  .background(Color(argb).copy(alpha = 0.85f))
-                  .border(
-                    width = if (c == argb) 3.dp else 1.dp,
-                    color = if (c == argb) MaterialTheme.colorScheme.primary else Color.Gray,
-                    shape = CircleShape,
-                  )
-                  .clickable { c = argb }
-            )
+    sheetState = sheetState,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .widthIn(max = 560.dp)
+          .align(Alignment.CenterHorizontally)
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Text(
+        text = if (isArabic) "إعدادات التظليل" else "Highlighter Settings",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+      )
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF8FAFC),
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(64.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+      ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+          drawLine(
+            color = Color(c).copy(alpha = o.coerceIn(0.15f, 0.75f)),
+            start = Offset(0f, size.height / 2f),
+            end = Offset(size.width, size.height / 2f),
+            strokeWidth = t.dp.toPx(),
+            cap = StrokeCap.Square,
+          )
+        }
+      }
+      LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(highlighterPalette, key = { it }) { argb ->
+          val selected = c == argb
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+              Modifier.size(44.dp)
+                .clip(CircleShape)
+                .background(Color(argb).copy(alpha = 0.85f))
+                .border(
+                  width = if (selected) 3.dp else 1.dp,
+                  color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray,
+                  shape = CircleShape,
+                )
+                .clickable { c = argb },
+          ) {
+            if (selected) {
+              Icon(Icons.Default.Check, contentDescription = "Selected highlighter color", tint = Color.Black, modifier = Modifier.size(18.dp))
+            }
           }
         }
-        Text("Width: ${t.roundToInt()} dp")
-        Slider(value = t, onValueChange = { t = it }, valueRange = 10f..40f)
-        Text("Opacity: ${(o * 100).roundToInt()}%")
-        Slider(value = o, onValueChange = { o = it }, valueRange = 0.15f..0.75f)
       }
-    },
-    confirmButton = { Button(onClick = { onSave(c, t, o) }) { Text("Save") } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(if (isArabic) "العرض" else "Width", style = MaterialTheme.typography.labelLarge)
+        Text("${t.roundToInt()} dp", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+      }
+      Slider(value = t, onValueChange = { t = it }, valueRange = 10f..40f)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(if (isArabic) "الشفافية" else "Opacity", style = MaterialTheme.typography.labelLarge)
+        Text("${(o * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+      }
+      Slider(value = o, onValueChange = { o = it }, valueRange = 0.15f..0.75f)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+          Text(if (isArabic) "إلغاء" else "Cancel")
+        }
+        Button(onClick = { onSave(c, t, o) }, modifier = Modifier.weight(1.3f)) {
+          Text(if (isArabic) "تطبيق" else "Apply")
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShapePickerBottomSheet(
+  activeShapeType: ShapeType,
+  isArabic: Boolean,
+  onDismiss: () -> Unit,
+  onSelect: (ShapeType) -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .widthIn(max = 520.dp)
+          .align(Alignment.CenterHorizontally)
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = if (isArabic) "اختر الشكل الهندسي" else "Select Annotation Shape",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+      )
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ShapeType.entries.forEach { shape ->
+          FilterChip(
+            selected = activeShapeType == shape,
+            onClick = { onSelect(shape) },
+            label = { Text(shape.label) },
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -600,6 +885,7 @@ fun PdfAnnotatedPageCanvas(
   highlighterThicknessDp: Float,
   highlighterOpacity: Float,
   stylusOnlyPalmRejection: Boolean,
+  isArabic: Boolean = false,
   modifier: Modifier = Modifier,
   onStrokeComplete: (List<NormalizedPoint>) -> Unit,
   onShapeComplete: (NormalizedPoint, NormalizedPoint, ShapeType) -> Unit,
@@ -618,225 +904,260 @@ fun PdfAnnotatedPageCanvas(
   var dragAccumX by remember { mutableFloatStateOf(0f) }
   var dragAccumY by remember { mutableFloatStateOf(0f) }
 
-  BoxWithConstraints(
-    modifier = modifier.aspectRatio(aspect).background(Color.White).clip(RoundedCornerShape(4.dp))
-  ) {
-    if (bitmap != null && !bitmap.isRecycled) {
-      Image(
-        bitmap = bitmap.asImageBitmap(),
-        contentDescription = "PDF Page ${pageIndex + 1}",
-        contentScale = ContentScale.FillBounds,
-        modifier = Modifier.fillMaxSize(),
-      )
-    } else {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("Rendering page ${pageIndex + 1}...", color = Color.Gray)
-      }
-    }
-
-    val canvasModifier =
-      if (activeTool == ReaderTool.PAN_SELECT) {
-        Modifier.fillMaxSize()
+  // Force LTR coordinate space inside PDF canvas so normalized annotations and offsets never invert in Arabic RTL UI
+  CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    BoxWithConstraints(
+      modifier = modifier.aspectRatio(aspect).background(Color.White).clip(RoundedCornerShape(4.dp))
+    ) {
+      if (bitmap != null && !bitmap.isRecycled) {
+        Image(
+          bitmap = bitmap.asImageBitmap(),
+          contentDescription = "PDF Page ${pageIndex + 1}",
+          contentScale = ContentScale.FillBounds,
+          modifier = Modifier.fillMaxSize(),
+        )
       } else {
-        Modifier.fillMaxSize().pointerInput(
-          activeTool,
-          activeShapeType,
-          stylusOnlyPalmRejection,
-          selectedAnnotationIds,
-        ) {
-          awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (stylusOnlyPalmRejection && down.type != PointerType.Stylus) {
-              return@awaitEachGesture
-            }
-            val w = size.width.toFloat().coerceAtLeast(1f)
-            val h = size.height.toFloat().coerceAtLeast(1f)
-            fun toNorm(pos: Offset, pressure: Float = 1f) =
-              NormalizedPoint((pos.x / w).coerceIn(0f, 1f), (pos.y / h).coerceIn(0f, 1f), pressure)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Text(
+            text = if (isArabic) "جارٍ عرض الصفحة ${pageIndex + 1}..." else "Rendering page ${pageIndex + 1}...",
+            color = Color.Gray,
+          )
+        }
+      }
 
-            val startPt = toNorm(down.position, down.pressure)
-
-            when (activeTool) {
-              ReaderTool.TEXT_COMMENT -> {
-                down.consume()
-                onRequestAddTextNote(startPt.x, startPt.y, false)
+      val canvasModifier =
+        if (activeTool == ReaderTool.PAN_SELECT) {
+          Modifier.fillMaxSize()
+        } else {
+          Modifier.fillMaxSize().pointerInput(
+            activeTool,
+            activeShapeType,
+            stylusOnlyPalmRejection,
+            selectedAnnotationIds,
+          ) {
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              if (stylusOnlyPalmRejection && down.type != PointerType.Stylus) {
                 return@awaitEachGesture
               }
-              ReaderTool.STICKY_NOTE -> {
-                down.consume()
-                onRequestAddTextNote(startPt.x, startPt.y, true)
-                return@awaitEachGesture
-              }
-              ReaderTool.ERASER -> {
-                down.consume()
-                onEraseAt(startPt)
-              }
-              ReaderTool.SHAPE -> {
-                down.consume()
-                shapeStart = startPt
-                shapeEnd = startPt
-              }
-              ReaderTool.LASSO -> {
-                down.consume()
-                if (selectedAnnotationIds.isNotEmpty()) {
-                  dragAccumX = 0f
-                  dragAccumY = 0f
-                } else {
+              val w = size.width.toFloat().coerceAtLeast(1f)
+              val h = size.height.toFloat().coerceAtLeast(1f)
+              fun toNorm(pos: Offset, pressure: Float = 1f) =
+                NormalizedPoint((pos.x / w).coerceIn(0f, 1f), (pos.y / h).coerceIn(0f, 1f), pressure)
+
+              val startPt = toNorm(down.position, down.pressure)
+
+              when (activeTool) {
+                ReaderTool.TEXT_COMMENT -> {
+                  down.consume()
+                  onRequestAddTextNote(startPt.x, startPt.y, false)
+                  return@awaitEachGesture
+                }
+                ReaderTool.STICKY_NOTE -> {
+                  down.consume()
+                  onRequestAddTextNote(startPt.x, startPt.y, true)
+                  return@awaitEachGesture
+                }
+                ReaderTool.ERASER -> {
+                  down.consume()
+                  onEraseAt(startPt)
+                }
+                ReaderTool.SHAPE -> {
+                  down.consume()
+                  shapeStart = startPt
+                  shapeEnd = startPt
+                }
+                ReaderTool.LASSO -> {
+                  down.consume()
+                  if (selectedAnnotationIds.isNotEmpty()) {
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                  } else {
+                    livePoints.clear()
+                    livePoints.add(startPt)
+                  }
+                }
+                else -> {
+                  down.consume()
                   livePoints.clear()
                   livePoints.add(startPt)
                 }
               }
-              else -> {
-                down.consume()
-                livePoints.clear()
-                livePoints.add(startPt)
-              }
-            }
 
-            var lastPos = down.position
-            while (true) {
-              val event = awaitPointerEvent()
-              val change = event.changes.firstOrNull { it.id == down.id } ?: break
-              if (!change.pressed) {
+              var lastPos = down.position
+              while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                  change.consume()
+                  break
+                }
                 change.consume()
-                break
+                val curPt = toNorm(change.position, change.pressure)
+                when (activeTool) {
+                  ReaderTool.ERASER -> onEraseAt(curPt)
+                  ReaderTool.SHAPE -> shapeEnd = curPt
+                  ReaderTool.LASSO -> {
+                    if (selectedAnnotationIds.isNotEmpty()) {
+                      dragAccumX += (change.position.x - lastPos.x) / w
+                      dragAccumY += (change.position.y - lastPos.y) / h
+                    } else {
+                      livePoints.add(curPt)
+                    }
+                  }
+                  else -> livePoints.add(curPt)
+                }
+                lastPos = change.position
               }
-              change.consume()
-              val curPt = toNorm(change.position, change.pressure)
+
               when (activeTool) {
-                ReaderTool.ERASER -> onEraseAt(curPt)
-                ReaderTool.SHAPE -> shapeEnd = curPt
+                ReaderTool.SHAPE -> {
+                  val s = shapeStart
+                  val e = shapeEnd
+                  if (s != null && e != null) onShapeComplete(s, e, activeShapeType)
+                  shapeStart = null
+                  shapeEnd = null
+                }
                 ReaderTool.LASSO -> {
                   if (selectedAnnotationIds.isNotEmpty()) {
-                    dragAccumX += (change.position.x - lastPos.x) / w
-                    dragAccumY += (change.position.y - lastPos.y) / h
+                    if (abs(dragAccumX) > 0.005f || abs(dragAccumY) > 0.005f) {
+                      onMoveSelected(dragAccumX, dragAccumY)
+                    }
+                    dragAccumX = 0f
+                    dragAccumY = 0f
                   } else {
-                    livePoints.add(curPt)
+                    if (livePoints.size >= 3) onLassoComplete(livePoints.toList())
+                    livePoints.clear()
                   }
                 }
-                else -> livePoints.add(curPt)
-              }
-              lastPos = change.position
-            }
-
-            when (activeTool) {
-              ReaderTool.SHAPE -> {
-                val s = shapeStart
-                val e = shapeEnd
-                if (s != null && e != null) onShapeComplete(s, e, activeShapeType)
-                shapeStart = null
-                shapeEnd = null
-              }
-              ReaderTool.LASSO -> {
-                if (selectedAnnotationIds.isNotEmpty()) {
-                  if (abs(dragAccumX) > 0.005f || abs(dragAccumY) > 0.005f) {
-                    onMoveSelected(dragAccumX, dragAccumY)
-                  }
-                  dragAccumX = 0f
-                  dragAccumY = 0f
-                } else {
-                  if (livePoints.size >= 3) onLassoComplete(livePoints.toList())
+                ReaderTool.ERASER -> Unit
+                else -> {
+                  if (livePoints.size >= 2) onStrokeComplete(livePoints.toList())
                   livePoints.clear()
                 }
               }
-              ReaderTool.ERASER -> Unit
-              else -> {
-                if (livePoints.size >= 2) onStrokeComplete(livePoints.toList())
-                livePoints.clear()
-              }
             }
           }
         }
-      }
 
-    Canvas(modifier = canvasModifier) {
-      // 1. Saved annotations for this page
-      annotations.forEach { ann ->
-        val isSelected = ann.id in selectedAnnotationIds
-        drawSavedAnnotation(ann, isSelected)
-      }
-
-      // 2. Live stroke preview
-      if (livePoints.size >= 2) {
-        if (activeTool == ReaderTool.LASSO) {
-          drawStrokePoints(
-            points = livePoints,
-            color = Color(0xFF0284C7),
-            strokeWidthPx = 2.5.dp.toPx(),
-            opacity = 0.9f,
-            dashed = true,
-          )
-        } else {
-          val (col, widthDp, op) = previewStyle(
-            activeTool,
-            penPresets,
-            highlighterColorArgb,
-            highlighterThicknessDp,
-            highlighterOpacity,
-          )
-          drawStrokePoints(livePoints, Color(col), widthDp.dp.toPx(), op, dashed = false)
+      Canvas(modifier = canvasModifier) {
+        // 1. Saved annotations for this page
+        annotations.forEach { ann ->
+          val isSelected = ann.id in selectedAnnotationIds
+          drawSavedAnnotation(ann, isSelected)
         }
-      }
 
-      // 3. Live shape preview
-      val s = shapeStart
-      val e = shapeEnd
-      if (s != null && e != null) {
-        drawShapeGeometry(
-          shapeType = activeShapeType,
-          x1 = s.x * size.width,
-          y1 = s.y * size.height,
-          x2 = e.x * size.width,
-          y2 = e.y * size.height,
-          color = Color(penPresets.first().colorArgb),
-          strokeWidthPx = penPresets.first().thicknessDp.dp.toPx(),
-        )
-      }
-    }
-
-    // Render crisp interactive Sticky Notes & Text Comments overlay
-    annotations
-      .filter {
-        it.type == AnnotationType.STICKY_NOTE.name || it.type == AnnotationType.TEXT_COMMENT.name
-      }
-      .forEach { noteAnn ->
-        val isSticky = noteAnn.type == AnnotationType.STICKY_NOTE.name
-        val xPx = (noteAnn.xNorm * constraints.maxWidth).roundToInt()
-        val yPx = (noteAnn.yNorm * constraints.maxHeight).roundToInt()
-        Surface(
-          shape = RoundedCornerShape(if (isSticky) 8.dp else 4.dp),
-          color = if (isSticky) Color(0xFFFEF3C7) else Color(0xFFE0F2FE).copy(alpha = 0.94f),
-          shadowElevation = if (isSticky) 3.dp else 0.dp,
-          modifier =
-            Modifier.offset { IntOffset(xPx, yPx) }
-              .border(
-                1.dp,
-                if (noteAnn.id in selectedAnnotationIds) Color(0xFF0284C7)
-                else if (isSticky) Color(0xFFF59E0B)
-                else Color(0xFF0284C7).copy(alpha = 0.5f),
-                RoundedCornerShape(if (isSticky) 8.dp else 4.dp),
+        // 2. Live stroke preview
+        if (livePoints.size >= 2) {
+          if (activeTool == ReaderTool.LASSO) {
+            drawPenStyleStroke(
+              points = livePoints,
+              color = Color(0xFF0284C7),
+              strokeWidthPx = 2.5.dp.toPx(),
+              opacity = 0.9f,
+              penStyle = PenStyle.BALLPOINT,
+              dashed = true,
+            )
+          } else {
+            val preview =
+              previewStyle(
+                activeTool,
+                penPresets,
+                highlighterColorArgb,
+                highlighterThicknessDp,
+                highlighterOpacity,
               )
-              .padding(horizontal = 6.dp, vertical = 4.dp),
-        ) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (isSticky) {
-              Icon(
-                Icons.Default.StickyNote2,
-                contentDescription = "Sticky note",
-                tint = Color(0xFFD97706),
-                modifier = Modifier.size(14.dp),
-              )
-            }
-            Text(
-              text = noteAnn.textContent,
-              color = Color(0xFF0F172A),
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
+            drawPenStyleStroke(
+              points = livePoints,
+              color = Color(preview.colorArgb),
+              strokeWidthPx = preview.thicknessDp.dp.toPx(),
+              opacity = preview.opacity,
+              penStyle = preview.penStyle,
+              dashed = false,
             )
           }
         }
+
+        // 3. Live shape preview
+        val s = shapeStart
+        val e = shapeEnd
+        if (s != null && e != null) {
+          val shapePen = activePenOrFirst(activeTool, penPresets)
+          drawShapeGeometry(
+            shapeType = activeShapeType,
+            x1 = s.x * size.width,
+            y1 = s.y * size.height,
+            x2 = e.x * size.width,
+            y2 = e.y * size.height,
+            color = Color(shapePen.colorArgb).copy(alpha = shapePen.opacity),
+            strokeWidthPx = shapePen.thicknessDp.dp.toPx(),
+          )
+        }
       }
+
+      // Render crisp interactive Sticky Notes & Text Comments overlay
+      annotations
+        .filter {
+          it.type == AnnotationType.STICKY_NOTE.name || it.type == AnnotationType.TEXT_COMMENT.name
+        }
+        .forEach { noteAnn ->
+          val isSticky = noteAnn.type == AnnotationType.STICKY_NOTE.name
+          val xPx = (noteAnn.xNorm * constraints.maxWidth).roundToInt()
+          val yPx = (noteAnn.yNorm * constraints.maxHeight).roundToInt()
+          Surface(
+            shape = RoundedCornerShape(if (isSticky) 8.dp else 4.dp),
+            color = if (isSticky) Color(0xFFFEF3C7) else Color(0xFFE0F2FE).copy(alpha = 0.94f),
+            shadowElevation = if (isSticky) 3.dp else 0.dp,
+            modifier =
+              Modifier.offset { IntOffset(xPx, yPx) }
+                .border(
+                  1.dp,
+                  if (noteAnn.id in selectedAnnotationIds) Color(0xFF0284C7)
+                  else if (isSticky) Color(0xFFF59E0B)
+                  else Color(0xFF0284C7).copy(alpha = 0.5f),
+                  RoundedCornerShape(if (isSticky) 8.dp else 4.dp),
+                )
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              if (isSticky) {
+                Icon(
+                  Icons.AutoMirrored.Filled.StickyNote2,
+                  contentDescription = "Sticky note",
+                  tint = Color(0xFFD97706),
+                  modifier = Modifier.size(14.dp),
+                )
+              }
+              Text(
+                text = noteAnn.textContent,
+                color = Color(0xFF0F172A),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+              )
+            }
+          }
+        }
+    }
   }
+}
+
+private data class PreviewStyleSpec(
+  val colorArgb: Long,
+  val thicknessDp: Float,
+  val opacity: Float,
+  val penStyle: PenStyle,
+)
+
+private fun activePenOrFirst(tool: ReaderTool, penPresets: List<PenPreset>): PenPreset {
+  val idx =
+    when (tool) {
+      ReaderTool.PEN_1 -> 0
+      ReaderTool.PEN_2 -> 1
+      ReaderTool.PEN_3 -> 2
+      ReaderTool.PEN_4 -> 3
+      else -> 0
+    }
+  return penPresets.getOrElse(idx) { penPresets.first() }
 }
 
 private fun previewStyle(
@@ -845,22 +1166,31 @@ private fun previewStyle(
   highlighterColorArgb: Long,
   highlighterThicknessDp: Float,
   highlighterOpacity: Float,
-): Triple<Long, Float, Float> =
+): PreviewStyleSpec =
   when (tool) {
-    ReaderTool.PEN_1 -> Triple(penPresets[0].colorArgb, penPresets[0].thicknessDp, penPresets[0].opacity)
-    ReaderTool.PEN_2 -> Triple(penPresets[1].colorArgb, penPresets[1].thicknessDp, penPresets[1].opacity)
-    ReaderTool.PEN_3 -> Triple(penPresets[2].colorArgb, penPresets[2].thicknessDp, penPresets[2].opacity)
-    ReaderTool.PEN_4 -> Triple(penPresets[3].colorArgb, penPresets[3].thicknessDp, penPresets[3].opacity)
-    ReaderTool.HIGHLIGHTER -> Triple(highlighterColorArgb, highlighterThicknessDp, highlighterOpacity)
-    ReaderTool.UNDERLINE -> Triple(0xFF0284C7, 3f, 1f)
-    ReaderTool.STRIKETHROUGH -> Triple(0xFFDC2626, 3f, 0.95f)
-    else -> Triple(0xFF0F2942, 3f, 1f)
+    ReaderTool.PEN_1,
+    ReaderTool.PEN_2,
+    ReaderTool.PEN_3,
+    ReaderTool.PEN_4 -> {
+      val p = activePenOrFirst(tool, penPresets)
+      PreviewStyleSpec(p.colorArgb, p.thicknessDp, p.opacity, p.penStyle)
+    }
+    ReaderTool.HIGHLIGHTER ->
+      PreviewStyleSpec(highlighterColorArgb, highlighterThicknessDp, highlighterOpacity, PenStyle.MARKER)
+    ReaderTool.UNDERLINE -> PreviewStyleSpec(0xFF0284C7, 3f, 1f, PenStyle.BALLPOINT)
+    ReaderTool.STRIKETHROUGH -> PreviewStyleSpec(0xFFDC2626, 3f, 0.95f, PenStyle.BALLPOINT)
+    else -> PreviewStyleSpec(0xFF0F2942, 3f, 1f, PenStyle.BALLPOINT)
   }
 
 private fun DrawScope.drawSavedAnnotation(ann: PageAnnotationEntity, isSelected: Boolean) {
-  val color = Color(ann.colorArgb).copy(alpha = ann.opacity.coerceIn(0.08f, 1f))
+  val color = Color(ann.colorArgb)
   val type = runCatching { AnnotationType.valueOf(ann.type) }.getOrNull() ?: AnnotationType.INK
   val strokePx = ann.strokeWidth.dp.toPx()
+  val penStyle =
+    when (type) {
+      AnnotationType.HIGHLIGHTER -> PenStyle.MARKER
+      else -> runCatching { PenStyle.valueOf(ann.penStyle) }.getOrDefault(PenStyle.BALLPOINT)
+    }
 
   when (type) {
     AnnotationType.INK,
@@ -868,7 +1198,7 @@ private fun DrawScope.drawSavedAnnotation(ann: PageAnnotationEntity, isSelected:
     AnnotationType.UNDERLINE,
     AnnotationType.STRIKETHROUGH -> {
       val pts = PdfAnnotationCodec.decodePoints(ann.pointsJson)
-      drawStrokePoints(pts, color, strokePx, ann.opacity, dashed = isSelected)
+      drawPenStyleStroke(pts, color, strokePx, ann.opacity, penStyle, dashed = isSelected)
     }
     AnnotationType.SHAPE -> {
       val shape = runCatching { ShapeType.valueOf(ann.shapeType) }.getOrDefault(ShapeType.RECTANGLE)
@@ -878,7 +1208,7 @@ private fun DrawScope.drawSavedAnnotation(ann: PageAnnotationEntity, isSelected:
         y1 = ann.yNorm * size.height,
         x2 = (ann.xNorm + ann.widthNorm) * size.width,
         y2 = (ann.yNorm + ann.heightNorm) * size.height,
-        color = color,
+        color = color.copy(alpha = ann.opacity.coerceIn(0.08f, 1f)),
         strokeWidthPx = strokePx,
       )
     }
@@ -887,11 +1217,12 @@ private fun DrawScope.drawSavedAnnotation(ann: PageAnnotationEntity, isSelected:
   }
 }
 
-private fun DrawScope.drawStrokePoints(
+private fun DrawScope.drawPenStyleStroke(
   points: List<NormalizedPoint>,
   color: Color,
   strokeWidthPx: Float,
   opacity: Float,
+  penStyle: PenStyle,
   dashed: Boolean,
 ) {
   if (points.size < 2) return
@@ -907,17 +1238,51 @@ private fun DrawScope.drawStrokePoints(
   val last = points.last()
   path.lineTo(last.x * size.width, last.y * size.height)
 
+  val cap =
+    when (penStyle) {
+      PenStyle.MARKER -> StrokeCap.Square
+      PenStyle.CALLIGRAPHY -> StrokeCap.Butt
+      PenStyle.FOUNTAIN,
+      PenStyle.BALLPOINT -> StrokeCap.Round
+    }
+  val join =
+    when (penStyle) {
+      PenStyle.MARKER -> StrokeJoin.Bevel
+      else -> StrokeJoin.Round
+    }
+  val effectiveAlpha = opacity.coerceIn(0.08f, 1f)
+  val effect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null
+
   drawPath(
     path = path,
-    color = color.copy(alpha = opacity.coerceIn(0.08f, 1f)),
+    color = color.copy(alpha = effectiveAlpha),
     style =
       Stroke(
         width = strokeWidthPx,
-        cap = StrokeCap.Round,
-        join = StrokeJoin.Round,
-        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null,
+        cap = cap,
+        join = join,
+        pathEffect = effect,
       ),
   )
+
+  if (penStyle == PenStyle.CALLIGRAPHY && !dashed) {
+    val nibOffset = (strokeWidthPx * 0.28f).coerceAtLeast(1.2f)
+    val ribbonPath = Path()
+    ribbonPath.moveTo(points.first().x * size.width + nibOffset, points.first().y * size.height - nibOffset)
+    for (i in 1 until points.size) {
+      val prev = points[i - 1]
+      val cur = points[i]
+      val mx = ((prev.x + cur.x) / 2f) * size.width + nibOffset
+      val my = ((prev.y + cur.y) / 2f) * size.height - nibOffset
+      ribbonPath.quadraticTo(prev.x * size.width + nibOffset, prev.y * size.height - nibOffset, mx, my)
+    }
+    ribbonPath.lineTo(last.x * size.width + nibOffset, last.y * size.height - nibOffset)
+    drawPath(
+      path = ribbonPath,
+      color = color.copy(alpha = (effectiveAlpha * 0.55f).coerceIn(0.05f, 1f)),
+      style = Stroke(width = strokeWidthPx * 0.6f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+    )
+  }
 }
 
 private fun DrawScope.drawShapeGeometry(

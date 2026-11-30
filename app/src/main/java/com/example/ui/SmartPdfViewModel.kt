@@ -96,6 +96,7 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
 
   private val undoStack = mutableListOf<UndoAction>()
   private val redoStack = mutableListOf<UndoAction>()
+  private var pageSyncJob: kotlinx.coroutines.Job? = null
 
   val ttsState: StateFlow<TtsPlaybackState> = ttsManager.state
 
@@ -173,7 +174,9 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
 
   val uiState: StateFlow<SmartPdfMainState> =
     combine(coreDataFlow, docMetaFlow, transientUiFlow, toolFlow) { core, meta, trans, tools ->
-        val activeDoc = core.docs.firstOrNull { it.id == activeDocId.value }
+        val activeDoc =
+          core.docs.firstOrNull { it.id == activeDocId.value }
+            ?: trans.reader.activeDocument?.takeIf { it.id == activeDocId.value }
         SmartPdfMainState(
           prefs = core.prefs,
           documents = core.docs,
@@ -362,18 +365,25 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
   fun setCurrentPage(pageIndex: Int) {
     val doc = uiState.value.reader.activeDocument ?: return
     val clamped = pageIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
-    readerState.update { it.copy(currentPage = clamped, selectedAnnotationIds = emptySet()) }
-    viewModelScope.launch {
-      val r = readerState.value
-      dao.updateReadingPosition(
-        docId = doc.id,
-        page = clamped,
-        zoom = r.zoomScale,
-        fitMode = r.fitMode.name,
-        orientation = r.scrollOrientation.name,
-      )
-      refreshCurrentPageText()
+    if (clamped == readerState.value.currentPage && readerState.value.extractedPageText.isNotEmpty()) {
+      return
     }
+    readerState.update { it.copy(currentPage = clamped, selectedAnnotationIds = emptySet()) }
+    pageSyncJob?.cancel()
+    pageSyncJob =
+      viewModelScope.launch {
+        kotlinx.coroutines.delay(140L)
+        val r = readerState.value
+        dao.updateReadingPosition(
+          docId = doc.id,
+          page = clamped,
+          zoom = r.zoomScale,
+          fitMode = r.fitMode.name,
+          orientation = r.scrollOrientation.name,
+        )
+        val text = pdfEngine.extractPageText(doc.filePath, clamped)
+        readerState.update { it.copy(extractedPageText = text) }
+      }
   }
 
   fun setZoomScale(scale: Float) {
@@ -571,7 +581,7 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
     shapeType: ShapeType,
   ) {
     val doc = uiState.value.reader.activeDocument ?: return
-    val preset = uiState.value.prefs.penPresets.first()
+    val preset = activeOrFirstPenPreset()
     val ann =
       PageAnnotationEntity(
         documentId = doc.id,
@@ -587,6 +597,19 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
         heightNorm = end.y - start.y,
       )
     saveNewAnnotationWithUndo(ann)
+  }
+
+  private fun activeOrFirstPenPreset(): PenPreset {
+    val presets = uiState.value.prefs.penPresets
+    val idx =
+      when (readerState.value.activeTool) {
+        ReaderTool.PEN_1 -> 0
+        ReaderTool.PEN_2 -> 1
+        ReaderTool.PEN_3 -> 2
+        ReaderTool.PEN_4 -> 3
+        else -> 0
+      }
+    return presets.getOrElse(idx) { presets.first() }
   }
 
   fun addTextOrStickyAnnotation(
@@ -963,6 +986,79 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
           usedCloudAi = result.usedCloudAi,
         )
       )
+    }
+  }
+
+  fun prepareTranslateAndListen(
+    rawText: String,
+    autoTranslate: Boolean = true,
+    speakResult: Boolean = false,
+  ) {
+    val clean = rawText.trim()
+    if (clean.isEmpty()) return
+    val containsArabic = clean.any { it in '\u0600'..'\u06FF' }
+    val srcLang = if (containsArabic) "Arabic" else "English"
+    val dstLang = if (containsArabic) "English" else "Arabic"
+    translationSourceText.value = clean
+    translationSourceLang.value = srcLang
+    translationTargetLang.value = dstLang
+    translationOutputText.value = ""
+    translationNote.value = ""
+    if (!autoTranslate) {
+      if (speakResult) {
+        ttsManager.speakText(clean, if (containsArabic) "ar" else "en-GB")
+      }
+      return
+    }
+    val allowCloud = uiState.value.prefs.allowCloudAiForMedicalDocs
+    isTranslating.value = true
+    viewModelScope.launch {
+      val result = aiRepo.translateText(clean, srcLang, dstLang, allowCloud)
+      translationOutputText.value = result.translatedText
+      translationNote.value = result.note
+      isTranslating.value = false
+      dao.insertTranslation(
+        TranslationHistoryEntity(
+          sourceText = clean,
+          translatedText = result.translatedText,
+          sourceLang = srcLang,
+          targetLang = dstLang,
+          usedCloudAi = result.usedCloudAi,
+        )
+      )
+      if (speakResult && result.translatedText.isNotBlank()) {
+        val targetLocale = if (dstLang == "Arabic") "ar" else "en-GB"
+        ttsManager.speakText(result.translatedText, targetLocale)
+      }
+    }
+  }
+
+  fun translateAndListenNow() {
+    val src = translationSourceText.value.trim()
+    if (src.isEmpty()) return
+    val srcLang = translationSourceLang.value
+    val dstLang = translationTargetLang.value
+    val allowCloud = uiState.value.prefs.allowCloudAiForMedicalDocs
+
+    isTranslating.value = true
+    viewModelScope.launch {
+      val result = aiRepo.translateText(src, srcLang, dstLang, allowCloud)
+      translationOutputText.value = result.translatedText
+      translationNote.value = result.note
+      isTranslating.value = false
+      dao.insertTranslation(
+        TranslationHistoryEntity(
+          sourceText = src,
+          translatedText = result.translatedText,
+          sourceLang = srcLang,
+          targetLang = dstLang,
+          usedCloudAi = result.usedCloudAi,
+        )
+      )
+      if (result.translatedText.isNotBlank()) {
+        val locale = if (dstLang == "Arabic") "ar" else "en-GB"
+        ttsManager.speakText(result.translatedText, locale)
+      }
     }
   }
 

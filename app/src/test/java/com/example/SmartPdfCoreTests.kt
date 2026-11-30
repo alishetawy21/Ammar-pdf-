@@ -17,6 +17,7 @@ import com.example.pdf.PdfAnnotationCodec
 import com.example.pdf.PdfEngine
 import com.example.pdf.PdfExporter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -188,4 +189,80 @@ class SmartPdfCoreTests {
     val intent = CalendarIntegrationHelper.buildInsertIntent(clearEn)
     assertEquals(android.content.Intent.ACTION_INSERT, intent.action)
   }
+
+  @Test
+  fun `viewmodel reader fit mode, zoom, fullscreen, undo redo, and translate-and-listen work cleanly`() =
+    kotlinx.coroutines.runBlocking {
+      val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+      val vm = com.example.ui.SmartPdfViewModel(app)
+      val appDao = SmartPdfDatabase.getInstance(app).smartPdfDao()
+      val engine = PdfEngine(context)
+      val doc = engine.createBlankStudyPdf("Neurology Notes", 4, MedicalSpecialty.NEUROLOGY, true).getOrThrow()
+
+      val collector =
+        launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+          vm.uiState.collect {}
+        }
+
+      suspend fun awaitCondition(
+        timeoutMs: Long = 10_000L,
+        predicate: (com.example.ui.SmartPdfMainState) -> Boolean,
+      ): com.example.ui.SmartPdfMainState {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+          org.robolectric.shadows.ShadowLooper.idleMainLooper()
+          val current = vm.uiState.value
+          if (predicate(current)) return current
+          kotlinx.coroutines.delay(25L)
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        return vm.uiState.value
+      }
+
+      appDao.upsertDocument(doc)
+      vm.openDocument(doc)
+      val opened = awaitCondition { it.reader.activeDocument?.id == doc.id }
+      assertEquals(doc.id, opened.reader.activeDocument?.id)
+
+      // Fit mode & Zoom
+      vm.setFitMode(com.example.data.local.FitMode.FIT_SCREEN)
+      val fitScreenState = awaitCondition { it.reader.fitMode == com.example.data.local.FitMode.FIT_SCREEN }
+      assertEquals(com.example.data.local.FitMode.FIT_SCREEN, fitScreenState.reader.fitMode)
+
+      vm.setZoomScale(1.6f)
+      val zoomedState = awaitCondition { kotlin.math.abs(it.reader.zoomScale - 1.6f) < 0.01f }
+      assertEquals(1.6f, zoomedState.reader.zoomScale, 0.01f)
+      assertEquals(com.example.data.local.FitMode.CUSTOM, zoomedState.reader.fitMode)
+
+      // Fullscreen toggle
+      assertFalse(zoomedState.reader.isFullScreen)
+      vm.toggleFullScreen()
+      assertTrue(awaitCondition { it.reader.isFullScreen }.reader.isFullScreen)
+      vm.toggleFullScreen()
+      assertFalse(awaitCondition { !it.reader.isFullScreen }.reader.isFullScreen)
+
+      // Undo & Redo
+      vm.addTextOrStickyAnnotation(0, 0.25f, 0.35f, "Verify cranial nerves", isSticky = true)
+      val afterAdd = awaitCondition { it.activeAnnotations.any { a -> a.textContent == "Verify cranial nerves" } }
+      assertTrue(afterAdd.reader.canUndo)
+      vm.undo()
+      val afterUndo = awaitCondition { it.activeAnnotations.none { a -> a.textContent == "Verify cranial nerves" } }
+      assertTrue(afterUndo.reader.canRedo)
+      vm.redo()
+      val afterRedo = awaitCondition { it.activeAnnotations.any { a -> a.textContent == "Verify cranial nerves" } }
+      assertTrue(afterRedo.activeAnnotations.any { it.textContent == "Verify cranial nerves" })
+
+      // Translate & Listen auto-detects English -> Arabic and Arabic -> English
+      vm.prepareTranslateAndListen("Cardiology blood pressure", autoTranslate = false)
+      val enState = awaitCondition { it.translationSourceText == "Cardiology blood pressure" }
+      assertEquals("English", enState.translationSourceLang)
+      assertEquals("Arabic", enState.translationTargetLang)
+
+      vm.prepareTranslateAndListen("وحدة العناية المركزة", autoTranslate = false)
+      val arState = awaitCondition { it.translationSourceText == "وحدة العناية المركزة" }
+      assertEquals("Arabic", arState.translationSourceLang)
+      assertEquals("English", arState.translationTargetLang)
+
+      collector.cancel()
+    }
 }

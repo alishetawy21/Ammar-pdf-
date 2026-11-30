@@ -208,7 +208,7 @@ class PdfEngine(private val context: Context) {
             }
           bitmapCache.put(cacheKey, finalBitmap)
           finalBitmap
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
           null
         } finally {
           runCatching { page?.close() }
@@ -320,7 +320,7 @@ class PdfEngine(private val context: Context) {
         pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         renderer = PdfRenderer(pfd)
         renderer.pageCount
-      } catch (_: Exception) {
+      } catch (_: Throwable) {
         0
       } finally {
         runCatching { renderer?.close() }

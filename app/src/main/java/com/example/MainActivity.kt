@@ -1,5 +1,8 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -9,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +62,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -202,6 +210,27 @@ fun SmartPdfRootApp(
         val isReaderFullscreen =
           currentDestination == AppDestination.READER && state.reader.isFullScreen
 
+        val view = LocalView.current
+        LaunchedEffect(isReaderFullscreen, view) {
+          val activity = context.findActivity() ?: return@LaunchedEffect
+          val window = activity.window ?: return@LaunchedEffect
+          val controller = WindowCompat.getInsetsController(window, view)
+          if (isReaderFullscreen) {
+            controller.systemBarsBehavior =
+              WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+          } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+          }
+        }
+        DisposableEffect(view) {
+          onDispose {
+            val activity = context.findActivity() ?: return@onDispose
+            val window = activity.window ?: return@onDispose
+            WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+          }
+        }
+
         BackHandler(enabled = currentDestination != AppDestination.HOME) {
           if (isReaderFullscreen) {
             viewModel.toggleFullScreen()
@@ -213,7 +242,7 @@ fun SmartPdfRootApp(
         val isArabic = state.prefs.language == AppLanguage.AR
 
         Scaffold(
-          contentWindowInsets = WindowInsets.safeDrawing,
+          contentWindowInsets = if (isReaderFullscreen) WindowInsets(0) else WindowInsets.safeDrawing,
           snackbarHost = { SnackbarHost(snackbarHostState) },
           topBar = {
             if (!isReaderFullscreen && currentDestination != AppDestination.READER) {
@@ -410,7 +439,10 @@ fun SmartPdfRootApp(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 8.dp),
               )
-              LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.testTag("all_tools_list"),
+              ) {
                 items(AppDestination.entries) { dest ->
                   NavigationDrawerItem(
                     label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
@@ -444,4 +476,11 @@ private fun iconFor(dest: AppDestination): ImageVector =
     AppDestination.AUDIO -> Icons.Default.RecordVoiceOver
     AppDestination.CALENDAR -> Icons.Default.CalendarMonth
     AppDestination.SETTINGS -> Icons.Default.Settings
+  }
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
   }

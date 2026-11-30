@@ -267,6 +267,8 @@ fun TranslationScreen(
   val srcIsRtl = state.translationSourceLang == "Arabic"
   val dstIsRtl = state.translationTargetLang == "Arabic"
 
+  val isArabicUi = state.prefs.language == com.example.data.local.AppLanguage.AR
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -335,7 +337,19 @@ fun TranslationScreen(
         ) {
           Icon(Icons.Default.Translate, null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text(if (state.isTranslating) "Translating..." else "Translate")
+          Text(
+            if (state.isTranslating) (if (isArabicUi) "جارٍ الترجمة..." else "Translating...")
+            else (if (isArabicUi) "ترجمة" else "Translate")
+          )
+        }
+        FilledTonalButton(
+          onClick = viewModel::translateAndListenNow,
+          enabled = !state.isTranslating,
+          modifier = Modifier.weight(1.2f).testTag("translate_and_listen_btn"),
+        ) {
+          Icon(Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (isArabicUi) "ترجمة واستماع" else "Translate & Listen")
         }
         OutlinedButton(onClick = {
           val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -346,7 +360,7 @@ fun TranslationScreen(
         }) {
           Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(4.dp))
-          Text("Paste")
+          Text(if (isArabicUi) "لصق" else "Paste")
         }
       }
     }
@@ -365,11 +379,24 @@ fun TranslationScreen(
             ) {
               Text("${state.translationTargetLang} Output", style = MaterialTheme.typography.titleMedium)
               Row {
-                IconButton(onClick = {
-                  val locale = if (state.translationTargetLang == "Arabic") "ar" else "en-GB"
-                  viewModel.speakText(state.translationOutputText, locale)
-                }) {
+                IconButton(
+                  onClick = {
+                    val locale = if (state.translationTargetLang == "Arabic") "ar" else "en-GB"
+                    viewModel.speakText(state.translationOutputText, locale)
+                  },
+                  modifier = Modifier.testTag("translate_speak_output_btn"),
+                ) {
                   Icon(Icons.Default.VolumeUp, contentDescription = "Speak translation")
+                }
+                IconButton(
+                  onClick = {
+                    val locale = if (state.translationTargetLang == "Arabic") "ar" else "en-GB"
+                    viewModel.speakText(state.translationOutputText, locale)
+                    onNavigate(AppDestination.AUDIO)
+                  },
+                  modifier = Modifier.testTag("translate_open_audio_btn"),
+                ) {
+                  Icon(Icons.Default.RecordVoiceOver, contentDescription = "Open Audio & Speech player")
                 }
                 IconButton(onClick = {
                   val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -445,7 +472,7 @@ fun AudioPronunciationScreen(
   var speed by remember(ttsState.speechRate) { mutableFloatStateOf(ttsState.speechRate) }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().testTag("audio_screen_list"),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
