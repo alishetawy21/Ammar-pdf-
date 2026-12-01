@@ -2,10 +2,13 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.PinSecurityManager
@@ -36,6 +39,16 @@ data class AppPreferencesState(
   val lockSettingsWithPin: Boolean = true,
   val authorizedUsers: List<AuthorizedUser> = emptyList(),
   val activeAuthorizedUserName: String? = null,
+  val failedPinAttempts: Int = 0,
+  val lockoutUntilEpochMs: Long = 0L,
+)
+
+data class PinAttemptResult(
+  val success: Boolean,
+  val matchedUser: String? = null,
+  val isLockedOut: Boolean = false,
+  val remainingLockoutSeconds: Int = 0,
+  val attemptsRemainingBeforeLockout: Int = PinSecurityManager.MAX_ATTEMPTS_BEFORE_LOCKOUT,
 )
 
 fun defaultPenPresets(): List<PenPreset> =
@@ -102,6 +115,9 @@ class AppPreferencesRepository(private val context: Context) {
     val LOCK_SETTINGS_WITH_PIN = booleanPreferencesKey("lock_settings_with_pin")
     val AUTHORIZED_USERS_JSON = stringPreferencesKey("authorized_users_json")
     val ACTIVE_USER_NAME = stringPreferencesKey("active_user_name")
+    val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+    val LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
+    val SECURITY_INTEGRITY_MAC = stringPreferencesKey("security_integrity_mac")
   }
 
   val preferencesFlow: Flow<AppPreferencesState> =
@@ -121,6 +137,23 @@ class AppPreferencesRepository(private val context: Context) {
           runCatching { userListAdapter.fromJson(json) }.getOrNull()
         } ?: emptyList()
       val hasPin = !prefs[Keys.OWNER_PIN_HASH].isNullOrBlank()
+      val rawLocked = hasPin && (prefs[Keys.IS_APP_LOCKED] ?: false)
+      val rawLockSettings = prefs[Keys.LOCK_SETTINGS_WITH_PIN] ?: true
+      val failedAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0
+      val lockoutUntil = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L
+      val macValid =
+        !hasPin ||
+          PinSecurityManager.verifySecurityIntegrityTag(
+            buildSecurityPayload(
+              pinHash = prefs[Keys.OWNER_PIN_HASH].orEmpty(),
+              isLocked = rawLocked,
+              lockSettings = rawLockSettings,
+              failedAttempts = failedAttempts,
+              lockoutUntil = lockoutUntil,
+            ),
+            prefs[Keys.SECURITY_INTEGRITY_MAC],
+          )
+
       AppPreferencesState(
         themeMode = theme,
         language = lang,
@@ -134,10 +167,12 @@ class AppPreferencesRepository(private val context: Context) {
         ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
         allowCloudAiForMedicalDocs = prefs[Keys.ALLOW_CLOUD_AI_MEDICAL] ?: false,
         hasOwnerPin = hasPin,
-        isAppLocked = hasPin && (prefs[Keys.IS_APP_LOCKED] ?: false),
-        lockSettingsWithPin = prefs[Keys.LOCK_SETTINGS_WITH_PIN] ?: true,
+        isAppLocked = if (macValid) rawLocked else true,
+        lockSettingsWithPin = if (macValid) rawLockSettings else true,
         authorizedUsers = users,
         activeAuthorizedUserName = prefs[Keys.ACTIVE_USER_NAME],
+        failedPinAttempts = failedAttempts,
+        lockoutUntilEpochMs = lockoutUntil,
       )
     }
 
@@ -202,6 +237,8 @@ class AppPreferencesRepository(private val context: Context) {
     context.smartPdfDataStore.edit { prefs ->
       prefs[Keys.OWNER_PIN_HASH] = hashed.hashBase64
       prefs[Keys.OWNER_PIN_SALT] = hashed.saltBase64
+      prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+      prefs[Keys.LOCKOUT_UNTIL_MS] = 0L
       if (regenerateRecoveryCode || prefs[Keys.RECOVERY_HASH].isNullOrBlank()) {
         val code = PinSecurityManager.generateRecoveryCode()
         val recHash = PinSecurityManager.hashSecret(code)
@@ -209,22 +246,77 @@ class AppPreferencesRepository(private val context: Context) {
         prefs[Keys.RECOVERY_SALT] = recHash.saltBase64
         generatedRecovery = code
       }
+      refreshSecurityMac(prefs)
     }
     return generatedRecovery
   }
 
-  suspend fun verifyOwnerPin(candidatePin: String): Boolean {
+  suspend fun verifyOwnerPin(candidatePin: String): Boolean =
+    verifyOwnerPinWithRateLimit(candidatePin).success
+
+  suspend fun verifyOwnerPinWithRateLimit(
+    candidatePin: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): PinAttemptResult {
     val prefs = context.smartPdfDataStore.data.first()
+    val lockoutUntil = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L
+    val remaining = PinSecurityManager.remainingLockoutSeconds(lockoutUntil, nowMs)
+    if (remaining > 0) {
+      return PinAttemptResult(
+        success = false,
+        isLockedOut = true,
+        remainingLockoutSeconds = remaining,
+        attemptsRemainingBeforeLockout = 0,
+      )
+    }
+
     val hash = prefs[Keys.OWNER_PIN_HASH].orEmpty()
     val salt = prefs[Keys.OWNER_PIN_SALT].orEmpty()
-    return PinSecurityManager.verifySecret(candidatePin, hash, salt)
+    val ok = PinSecurityManager.verifySecret(candidatePin, hash, salt)
+    if (ok) {
+      context.smartPdfDataStore.edit { mutable ->
+        mutable[Keys.FAILED_PIN_ATTEMPTS] = 0
+        mutable[Keys.LOCKOUT_UNTIL_MS] = 0L
+        refreshSecurityMac(mutable)
+      }
+      return PinAttemptResult(success = true, matchedUser = "Owner")
+    }
+
+    val prevAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0
+    val nextLockout = PinSecurityManager.computeNextLockout(prevAttempts, nowMs)
+    context.smartPdfDataStore.edit { mutable ->
+      mutable[Keys.FAILED_PIN_ATTEMPTS] = nextLockout.failedAttempts
+      mutable[Keys.LOCKOUT_UNTIL_MS] = nextLockout.lockoutUntilEpochMs
+      refreshSecurityMac(mutable)
+    }
+    return PinAttemptResult(
+      success = false,
+      isLockedOut = nextLockout.lockoutDurationSeconds > 0,
+      remainingLockoutSeconds = nextLockout.lockoutDurationSeconds,
+      attemptsRemainingBeforeLockout =
+        (PinSecurityManager.MAX_ATTEMPTS_BEFORE_LOCKOUT - nextLockout.failedAttempts).coerceAtLeast(0),
+    )
   }
 
-  suspend fun recoverAndResetOwnerPin(recoveryCode: String, newPin: String): Boolean {
+  suspend fun recoverAndResetOwnerPin(
+    recoveryCode: String,
+    newPin: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean {
     val prefs = context.smartPdfDataStore.data.first()
+    val lockoutUntil = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L
+    if (PinSecurityManager.remainingLockoutSeconds(lockoutUntil, nowMs) > 0) {
+      return false
+    }
     val recHash = prefs[Keys.RECOVERY_HASH].orEmpty()
     val recSalt = prefs[Keys.RECOVERY_SALT].orEmpty()
     if (!PinSecurityManager.verifySecret(recoveryCode.trim().uppercase(), recHash, recSalt)) {
+      val nextLockout = PinSecurityManager.computeNextLockout(prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0, nowMs)
+      context.smartPdfDataStore.edit { mutable ->
+        mutable[Keys.FAILED_PIN_ATTEMPTS] = nextLockout.failedAttempts
+        mutable[Keys.LOCKOUT_UNTIL_MS] = nextLockout.lockoutUntilEpochMs
+        refreshSecurityMac(mutable)
+      }
       return false
     }
     setOwnerPin(newPin, regenerateRecoveryCode = false)
@@ -240,17 +332,26 @@ class AppPreferencesRepository(private val context: Context) {
       prefs.remove(Keys.RECOVERY_HASH)
       prefs.remove(Keys.RECOVERY_SALT)
       prefs[Keys.IS_APP_LOCKED] = false
+      prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+      prefs[Keys.LOCKOUT_UNTIL_MS] = 0L
       prefs.remove(Keys.ACTIVE_USER_NAME)
+      prefs.remove(Keys.SECURITY_INTEGRITY_MAC)
     }
     return true
   }
 
   suspend fun setAppLocked(locked: Boolean) {
-    context.smartPdfDataStore.edit { it[Keys.IS_APP_LOCKED] = locked }
+    context.smartPdfDataStore.edit { prefs ->
+      prefs[Keys.IS_APP_LOCKED] = locked
+      refreshSecurityMac(prefs)
+    }
   }
 
   suspend fun setLockSettingsWithPin(enabled: Boolean) {
-    context.smartPdfDataStore.edit { it[Keys.LOCK_SETTINGS_WITH_PIN] = enabled }
+    context.smartPdfDataStore.edit { prefs ->
+      prefs[Keys.LOCK_SETTINGS_WITH_PIN] = enabled
+      refreshSecurityMac(prefs)
+    }
   }
 
   suspend fun addAuthorizedUser(displayName: String, passcode: String, canAnnotate: Boolean) {
@@ -285,11 +386,38 @@ class AppPreferencesRepository(private val context: Context) {
   }
 
   suspend fun verifyAnyAuthorizedPasscode(candidate: String): Pair<Boolean, String?> {
-    if (verifyOwnerPin(candidate)) {
-      context.smartPdfDataStore.edit { it.remove(Keys.ACTIVE_USER_NAME) }
-      return true to "Owner"
-    }
+    val res = verifyAnyAuthorizedPasscodeWithRateLimit(candidate)
+    return res.success to res.matchedUser
+  }
+
+  suspend fun verifyAnyAuthorizedPasscodeWithRateLimit(
+    candidate: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): PinAttemptResult {
     val prefs = context.smartPdfDataStore.data.first()
+    val lockoutUntil = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L
+    val remaining = PinSecurityManager.remainingLockoutSeconds(lockoutUntil, nowMs)
+    if (remaining > 0) {
+      return PinAttemptResult(
+        success = false,
+        isLockedOut = true,
+        remainingLockoutSeconds = remaining,
+        attemptsRemainingBeforeLockout = 0,
+      )
+    }
+
+    val ownerHash = prefs[Keys.OWNER_PIN_HASH].orEmpty()
+    val ownerSalt = prefs[Keys.OWNER_PIN_SALT].orEmpty()
+    if (PinSecurityManager.verifySecret(candidate, ownerHash, ownerSalt)) {
+      context.smartPdfDataStore.edit { mutable ->
+        mutable.remove(Keys.ACTIVE_USER_NAME)
+        mutable[Keys.FAILED_PIN_ATTEMPTS] = 0
+        mutable[Keys.LOCKOUT_UNTIL_MS] = 0L
+        refreshSecurityMac(mutable)
+      }
+      return PinAttemptResult(success = true, matchedUser = "Owner")
+    }
+
     val users =
       prefs[Keys.AUTHORIZED_USERS_JSON]?.let {
         runCatching { userListAdapter.fromJson(it) }.getOrNull()
@@ -297,9 +425,53 @@ class AppPreferencesRepository(private val context: Context) {
     val matched =
       users.firstOrNull { PinSecurityManager.verifySecret(candidate, it.pinHash, it.pinSalt) }
     if (matched != null) {
-      context.smartPdfDataStore.edit { it[Keys.ACTIVE_USER_NAME] = matched.displayName }
-      return true to matched.displayName
+      context.smartPdfDataStore.edit { mutable ->
+        mutable[Keys.ACTIVE_USER_NAME] = matched.displayName
+        mutable[Keys.FAILED_PIN_ATTEMPTS] = 0
+        mutable[Keys.LOCKOUT_UNTIL_MS] = 0L
+        refreshSecurityMac(mutable)
+      }
+      return PinAttemptResult(success = true, matchedUser = matched.displayName)
     }
-    return false to null
+
+    val prevAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0
+    val nextLockout = PinSecurityManager.computeNextLockout(prevAttempts, nowMs)
+    context.smartPdfDataStore.edit { mutable ->
+      mutable[Keys.FAILED_PIN_ATTEMPTS] = nextLockout.failedAttempts
+      mutable[Keys.LOCKOUT_UNTIL_MS] = nextLockout.lockoutUntilEpochMs
+      refreshSecurityMac(mutable)
+    }
+    return PinAttemptResult(
+      success = false,
+      isLockedOut = nextLockout.lockoutDurationSeconds > 0,
+      remainingLockoutSeconds = nextLockout.lockoutDurationSeconds,
+      attemptsRemainingBeforeLockout =
+        (PinSecurityManager.MAX_ATTEMPTS_BEFORE_LOCKOUT - nextLockout.failedAttempts).coerceAtLeast(0),
+    )
+  }
+
+  private fun buildSecurityPayload(
+    pinHash: String,
+    isLocked: Boolean,
+    lockSettings: Boolean,
+    failedAttempts: Int,
+    lockoutUntil: Long,
+  ): String = "$pinHash|$isLocked|$lockSettings|$failedAttempts|$lockoutUntil"
+
+  private fun refreshSecurityMac(prefs: MutablePreferences) {
+    val pinHash = prefs[Keys.OWNER_PIN_HASH].orEmpty()
+    if (pinHash.isBlank()) {
+      prefs.remove(Keys.SECURITY_INTEGRITY_MAC)
+      return
+    }
+    val payload =
+      buildSecurityPayload(
+        pinHash = pinHash,
+        isLocked = prefs[Keys.IS_APP_LOCKED] ?: false,
+        lockSettings = prefs[Keys.LOCK_SETTINGS_WITH_PIN] ?: true,
+        failedAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+        lockoutUntil = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L,
+      )
+    prefs[Keys.SECURITY_INTEGRITY_MAC] = PinSecurityManager.computeSecurityIntegrityTag(payload)
   }
 }

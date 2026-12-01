@@ -300,7 +300,9 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
         fitMode = doc.fitMode,
         orientation = doc.scrollOrientation,
       )
-      refreshCurrentPageText()
+      val text = pdfEngine.extractPageText(doc.filePath, doc.lastOpenedPage.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)))
+      readerState.update { it.copy(extractedPageText = text) }
+      refreshDockedPanelInsights(text, doc)
     }
   }
 
@@ -383,6 +385,7 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
         )
         val text = pdfEngine.extractPageText(doc.filePath, clamped)
         readerState.update { it.copy(extractedPageText = text) }
+        refreshDockedPanelInsights(text, doc)
       }
   }
 
@@ -439,6 +442,82 @@ class SmartPdfViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.launch {
       val text = pdfEngine.extractPageText(doc.filePath, page)
       readerState.update { it.copy(extractedPageText = text) }
+      refreshDockedPanelInsights(text, doc)
+    }
+  }
+
+  private suspend fun refreshDockedPanelInsights(
+    extractedText: String,
+    doc: PdfDocumentEntity,
+  ) {
+    val clean = extractedText.trim()
+    if (clean.isEmpty()) {
+      readerState.update {
+        it.copy(
+          aiPanelExplanation =
+            "Open a text-selectable page or tap Extract Text to summarize, explain, and translate this page.",
+          aiPanelIsExplaining = false,
+        )
+      }
+      return
+    }
+    val specialty =
+      runCatching { MedicalSpecialty.valueOf(doc.specialty) }
+        .getOrDefault(MedicalSpecialty.INTERNAL_MEDICINE)
+    val offlineSummary = aiRepo.buildOfflineStudyAids(clean, specialty).summaryText
+    readerState.update {
+      it.copy(aiPanelExplanation = offlineSummary, aiPanelIsExplaining = false)
+    }
+    if (translationSourceText.value.isBlank()) {
+      prepareTranslateAndListen(clean.take(500), autoTranslate = true, speakResult = false)
+    }
+  }
+
+  fun explainCurrentPageInPanel() {
+    val doc = uiState.value.reader.activeDocument ?: return
+    val text = readerState.value.extractedPageText.trim()
+    if (text.isEmpty()) {
+      refreshCurrentPageText()
+      return
+    }
+    val allowCloud = uiState.value.prefs.allowCloudAiForMedicalDocs
+    val specialty =
+      runCatching { MedicalSpecialty.valueOf(doc.specialty) }
+        .getOrDefault(MedicalSpecialty.INTERNAL_MEDICINE)
+    if (!allowCloud) {
+      val offlineSummary = aiRepo.buildOfflineStudyAids(text, specialty).summaryText
+      readerState.update {
+        it.copy(
+          aiPanelExplanation = "$offlineSummary\n\n(Enable Cloud AI Consent in Settings for deeper Gemini explanations.)",
+          aiPanelIsExplaining = false,
+        )
+      }
+      return
+    }
+    readerState.update { it.copy(aiPanelIsExplaining = true) }
+    viewModelScope.launch {
+      try {
+        var latest = ""
+        aiRepo
+          .streamReadingAssistant(
+            userPrompt = "Give a crisp 2-3 sentence study explanation of the key concepts on this page.",
+            documentContext = text,
+            isMedicalContext = doc.isMedicalDocument,
+          )
+          .collect { partial ->
+            latest = partial
+            readerState.update { it.copy(aiPanelExplanation = partial, aiPanelIsExplaining = true) }
+          }
+        readerState.update {
+          it.copy(
+            aiPanelExplanation = latest.ifBlank { aiRepo.buildOfflineStudyAids(text, specialty).summaryText },
+            aiPanelIsExplaining = false,
+          )
+        }
+      } catch (_: Exception) {
+        val fallback = aiRepo.buildOfflineStudyAids(text, specialty).summaryText
+        readerState.update { it.copy(aiPanelExplanation = fallback, aiPanelIsExplaining = false) }
+      }
     }
   }
 

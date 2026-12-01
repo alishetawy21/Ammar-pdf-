@@ -1,6 +1,9 @@
 package com.example.ai
 
+import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.local.MedicalFlashcard
+import com.example.data.local.MedicalSpecialty
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
@@ -9,11 +12,13 @@ import com.google.firebase.ai.type.generationConfig
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "SmartAiRepository"
@@ -22,6 +27,18 @@ data class TranslationResult(
   val translatedText: String,
   val usedCloudAi: Boolean,
   val note: String = "",
+)
+
+data class OcrPageResult(
+  val extractedText: String,
+  val usedCloudAi: Boolean,
+  val statusMessage: String,
+)
+
+data class StudySummaryResult(
+  val summaryText: String,
+  val flashcards: List<MedicalFlashcard>,
+  val usedCloudAi: Boolean,
 )
 
 data class ExtractedCalendarDraft(
@@ -176,6 +193,185 @@ class SmartAiRepository {
     } catch (_: Exception) {
       localBreakdown
     }
+  }
+
+  suspend fun performPageOcr(bitmap: Bitmap?, allowCloudAi: Boolean): OcrPageResult {
+    if (bitmap == null || bitmap.isRecycled) {
+      return OcrPageResult(
+        extractedText = "",
+        usedCloudAi = false,
+        statusMessage = "Unable to render PDF page image for OCR.",
+      )
+    }
+    if (!allowCloudAi) {
+      return OcrPageResult(
+        extractedText = "",
+        usedCloudAi = false,
+        statusMessage =
+          "Scanned page detected. Enable Cloud AI Consent in Settings or AI Assistant to run Arabic/English Vision OCR.",
+      )
+    }
+    return try {
+      val input =
+        content {
+          image(bitmap)
+          text(
+            "Extract all printed or handwritten text from this scanned PDF page verbatim (preserve Arabic and English text, headings, and medical terminology). Return ONLY the extracted text."
+          )
+        }
+      val response = withTimeout(60_000L) { generalModel.generateContent(input) }
+      val extracted = response.text?.trim().orEmpty()
+      if (extracted.isNotEmpty()) {
+        OcrPageResult(
+          extractedText = extracted,
+          usedCloudAi = true,
+          statusMessage = "OCR extracted ${extracted.length} characters from scanned page.",
+        )
+      } else {
+        OcrPageResult(
+          extractedText = "",
+          usedCloudAi = true,
+          statusMessage = "No readable text detected on this scanned page.",
+        )
+      }
+    } catch (e: CancellationException) {
+      if (e is TimeoutCancellationException) {
+        OcrPageResult("", usedCloudAi = false, statusMessage = "OCR timed out. Please retry.")
+      } else {
+        throw e
+      }
+    } catch (e: Exception) {
+      Log.e(TAG, "OCR failed", e)
+      OcrPageResult(
+        extractedText = "",
+        usedCloudAi = false,
+        statusMessage = "OCR failed: ${e.localizedMessage ?: "Network unavailable"}",
+      )
+    }
+  }
+
+  suspend fun generateMedicalStudyAids(
+    sourceText: String,
+    specialty: MedicalSpecialty,
+    allowCloudAi: Boolean,
+  ): StudySummaryResult {
+    val clean = sourceText.trim()
+    if (clean.isEmpty()) {
+      return StudySummaryResult(
+        summaryText = "Open a PDF page or add clinical notes first to generate study summaries and flashcards.",
+        flashcards = emptyList(),
+        usedCloudAi = false,
+      )
+    }
+
+    if (allowCloudAi) {
+      val cloudResult =
+        runCatching {
+            val prompt =
+              """
+              You are an academic medical study assistant for ${specialty.displayNameEn}.
+              From the study material below, return strict JSON with:
+              {"summary":"3-5 concise high-yield study bullets (academic only, not clinical advice)","flashcards":[{"q":"concise question","a":"concise answer"}]}
+              Generate up to 5 flashcards.
+
+              Study material:
+              ${clean.take(6000)}
+              """
+                .trimIndent()
+            val response = withTimeout(60_000L) { generalModel.generateContent(prompt) }
+            val raw = response.text?.trim().orEmpty()
+            val jsonStart = raw.indexOf('{')
+            val jsonEnd = raw.lastIndexOf('}')
+            if (jsonStart >= 0 && jsonEnd > jsonStart) {
+              val obj = JSONObject(raw.substring(jsonStart, jsonEnd + 1))
+              val summary = obj.optString("summary").trim()
+              val arr = obj.optJSONArray("flashcards") ?: JSONArray()
+              val cards =
+                (0 until arr.length()).mapNotNull { idx ->
+                  val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+                  val q = item.optString("q").trim()
+                  val a = item.optString("a").trim()
+                  if (q.isEmpty() || a.isEmpty()) null
+                  else
+                    MedicalFlashcard(
+                      id = UUID.randomUUID().toString(),
+                      question = q,
+                      answer = a,
+                      specialty = specialty,
+                      isAiGenerated = true,
+                    )
+                }
+              if (summary.isNotEmpty() || cards.isNotEmpty()) {
+                StudySummaryResult(
+                  summaryText = summary.ifBlank { clean.take(360) },
+                  flashcards = cards,
+                  usedCloudAi = true,
+                )
+              } else null
+            } else null
+          }
+          .getOrNull()
+      if (cloudResult != null) return cloudResult
+    }
+
+    return buildOfflineStudyAids(clean, specialty)
+  }
+
+  fun buildOfflineStudyAids(
+    sourceText: String,
+    specialty: MedicalSpecialty,
+  ): StudySummaryResult {
+    val sentences =
+      sourceText
+        .split(Regex("(?<=[.!?؟\\n])\\s+|\\n+"))
+        .map { it.trim() }
+        .filter { it.length >= 16 }
+        .distinct()
+
+    val summaryLines =
+      if (sentences.isEmpty()) listOf(sourceText.take(280))
+      else sentences.take(4).map { "• $it" }
+
+    val cards =
+      sentences.take(5).mapIndexed { index, sentence ->
+        val colonIdx = sentence.indexOf(':')
+        val dashIdx = sentence.indexOf(" - ")
+        when {
+          colonIdx in 4..45 ->
+            MedicalFlashcard(
+              id = "offline_fc_$index",
+              question = "Define / explain: ${sentence.substring(0, colonIdx).trim()}",
+              answer = sentence.substring(colonIdx + 1).trim(),
+              specialty = specialty,
+              isAiGenerated = false,
+            )
+          dashIdx in 4..45 ->
+            MedicalFlashcard(
+              id = "offline_fc_$index",
+              question = "Key point on: ${sentence.substring(0, dashIdx).trim()}",
+              answer = sentence.substring(dashIdx + 3).trim(),
+              specialty = specialty,
+              isAiGenerated = false,
+            )
+          else -> {
+            val words = sentence.split(Regex("\\s+")).filter { it.length > 4 }
+            val focus = words.firstOrNull() ?: "Concept ${index + 1}"
+            MedicalFlashcard(
+              id = "offline_fc_$index",
+              question = "${specialty.displayNameEn} Review (${index + 1}): Key concept involving \"$focus\"?",
+              answer = sentence,
+              specialty = specialty,
+              isAiGenerated = false,
+            )
+          }
+        }
+      }
+
+    return StudySummaryResult(
+      summaryText = summaryLines.joinToString("\n"),
+      flashcards = cards,
+      usedCloudAi = false,
+    )
   }
 
   private fun formatCalendarIso(cal: Calendar): String =

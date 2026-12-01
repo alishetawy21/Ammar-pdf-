@@ -7,6 +7,7 @@ import com.example.data.local.ClinicalNoteEntity
 import com.example.data.local.ExtractedEventEntity
 import com.example.data.local.FitMode
 import com.example.data.local.FolderEntity
+import com.example.data.local.MedicalFlashcard
 import com.example.data.local.MedicalSpecialty
 import com.example.data.local.PageAnnotationEntity
 import com.example.data.local.PdfDocumentEntity
@@ -55,10 +56,14 @@ data class ReaderUiState(
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
   val extractedPageText: String = "",
+  val pageAspectRatio: Float = 0.707f,
+  val ocrInProgress: Boolean = false,
   val searchQuery: String = "",
   val searchMatches: List<PdfSearchMatch> = emptyList(),
   val isSearching: Boolean = false,
   val scrollLockedForWriting: Boolean = true,
+  val aiPanelExplanation: String = "",
+  val aiPanelIsExplaining: Boolean = false,
 )
 
 data class SmartPdfMainState(
@@ -70,6 +75,10 @@ data class SmartPdfMainState(
   val activeBookmarks: List<BookmarkEntity> = emptyList(),
   val allBookmarks: List<BookmarkEntity> = emptyList(),
   val clinicalNotes: List<ClinicalNoteEntity> = emptyList(),
+  val medicalFlashcards: List<MedicalFlashcard> = emptyList(),
+  val medicalSummaryText: String = "",
+  val medicalSummaryIsAi: Boolean = false,
+  val isGeneratingStudyAids: Boolean = false,
   val translationHistory: List<TranslationHistoryEntity> = emptyList(),
   val extractedEvents: List<ExtractedEventEntity> = emptyList(),
   val reader: ReaderUiState = ReaderUiState(),

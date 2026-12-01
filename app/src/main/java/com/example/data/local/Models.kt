@@ -46,6 +46,8 @@ enum class ShapeType(val label: String) {
 
 enum class FitMode(val label: String) {
   FIT_WIDTH("Fit Width"),
+  FIT_HEIGHT("Fit Height"),
+  FIT_PAGE("Fit Page"),
   FIT_SCREEN("Fit Screen"),
   CUSTOM("Custom"),
 }
@@ -103,4 +105,13 @@ data class AuthorizedUser(
   val pinHash: String,
   val pinSalt: String,
   val createdAt: Long,
+)
+
+/** Study flashcard derived offline or via Gemini study mode. */
+data class MedicalFlashcard(
+  val id: String,
+  val question: String,
+  val answer: String,
+  val specialty: MedicalSpecialty,
+  val isAiGenerated: Boolean,
 )

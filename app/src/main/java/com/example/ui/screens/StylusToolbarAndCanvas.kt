@@ -34,23 +34,32 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WidthFull
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -95,11 +104,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AnnotationType
+import com.example.data.local.FitMode
 import com.example.data.local.NormalizedPoint
 import com.example.data.local.PageAnnotationEntity
 import com.example.data.local.PenPreset
@@ -151,7 +162,10 @@ fun SingleRowStylusToolbar(
   canRedo: Boolean,
   hasLassoSelection: Boolean,
   isArabic: Boolean = false,
+  fitMode: FitMode = FitMode.FIT_WIDTH,
+  isFullScreen: Boolean = false,
   modifier: Modifier = Modifier,
+  onHome: (() -> Unit)? = null,
   onSelectTool: (ReaderTool) -> Unit,
   onSelectShapeType: (ShapeType) -> Unit,
   onUpdatePenPreset: (Int, PenPreset) -> Unit,
@@ -161,6 +175,11 @@ fun SingleRowStylusToolbar(
   onUndo: () -> Unit,
   onRedo: () -> Unit,
   onDeleteSelected: () -> Unit,
+  onZoomOut: (() -> Unit)? = null,
+  onZoomIn: (() -> Unit)? = null,
+  onFitWidth: (() -> Unit)? = null,
+  onFitScreen: (() -> Unit)? = null,
+  onToggleFullScreen: (() -> Unit)? = null,
 ) {
   var editingPenSlot by remember { mutableStateOf<Int?>(null) }
   var editingHighlighter by remember { mutableStateOf(false) }
@@ -176,224 +195,359 @@ fun SingleRowStylusToolbar(
     }
 
   Surface(
-    tonalElevation = 4.dp,
-    shadowElevation = 4.dp,
-    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-    shape = RoundedCornerShape(16.dp),
+    tonalElevation = 2.dp,
+    shadowElevation = if (isFullScreen) 6.dp else 2.dp,
+    color = MaterialTheme.colorScheme.surface.copy(alpha = if (isFullScreen) 0.97f else 1f),
+    shape = if (isFullScreen) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp),
     modifier = modifier.fillMaxWidth().testTag("stylus_single_row_toolbar"),
   ) {
-    LazyRow(
-      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.testTag("stylus_toolbar_list"),
-    ) {
-      // Group 1: Pan / Hand
-      item(key = "pan") {
-        ToolIconButton(
-          icon = Icons.Default.PanTool,
-          contentDescription = if (isArabic) "تحريك وتصفح" else "Pan & Navigate",
-          selected = activeTool == ReaderTool.PAN_SELECT,
-          testTag = "tool_pan",
-          onClick = { onSelectTool(ReaderTool.PAN_SELECT) },
-        )
-      }
-
-      item(key = "div_1") { ToolbarDivider() }
-
-      // Group 2: 4 Independent Pens + Pen Customization
-      items(penPresets, key = { "pen_${it.slotIndex}" }) { preset ->
-        val tool =
-          when (preset.slotIndex) {
-            0 -> ReaderTool.PEN_1
-            1 -> ReaderTool.PEN_2
-            2 -> ReaderTool.PEN_3
-            else -> ReaderTool.PEN_4
+    Column(modifier = Modifier.fillMaxWidth()) {
+      LazyRow(
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.testTag("stylus_toolbar_list"),
+      ) {
+        if (onHome != null) {
+          item(key = "home") {
+            ToolIconButton(
+              icon = Icons.Default.Home,
+              label = if (isArabic) "الرئيسية" else "Home",
+              contentDescription = if (isArabic) "الرئيسية" else "Home",
+              selected = false,
+              tintOverride = Color(0xFF2563EB),
+              testTag = "tool_home",
+              onClick = onHome,
+            )
           }
-        val isSelected = activeTool == tool
-        PenSlotButton(
-          preset = preset,
-          selected = isSelected,
-          testTag = "tool_pen_${preset.slotIndex + 1}",
-          onClick = {
-            if (isSelected) {
-              editingPenSlot = preset.slotIndex
-            } else {
-              onSelectTool(tool)
-            }
-          },
-        )
-      }
+        }
 
-      item(key = "customize_pen") {
-        ToolIconButton(
-          icon = Icons.Default.Tune,
-          contentDescription = if (isArabic) "تخصيص القلم" else "Customize Pen",
-          selected = false,
-          testTag = "tool_customize_pen",
-          onClick = {
-            if (activeTool == ReaderTool.HIGHLIGHTER) {
-              editingHighlighter = true
-            } else {
-              editingPenSlot = activePenSlot ?: 0
-            }
-          },
-        )
-      }
-
-      item(key = "div_2") { ToolbarDivider() }
-
-      // Group 3: Highlighter, Underline, Strikethrough, Shapes
-      item(key = "highlighter") {
-        ToolIconButton(
-          icon = Icons.Default.BorderColor,
-          contentDescription = if (isArabic) "قلم التظليل" else "Highlighter",
-          selected = activeTool == ReaderTool.HIGHLIGHTER,
-          tintOverride = Color(highlighterColorArgb).copy(alpha = 1f),
-          testTag = "tool_highlighter",
-          onClick = {
-            if (activeTool == ReaderTool.HIGHLIGHTER) editingHighlighter = true
-            else onSelectTool(ReaderTool.HIGHLIGHTER)
-          },
-        )
-      }
-      item(key = "underline") {
-        ToolIconButton(
-          icon = Icons.Default.FormatUnderlined,
-          contentDescription = if (isArabic) "تسطير" else "Underline",
-          selected = activeTool == ReaderTool.UNDERLINE,
-          testTag = "tool_underline",
-          onClick = { onSelectTool(ReaderTool.UNDERLINE) },
-        )
-      }
-      item(key = "strikethrough") {
-        ToolIconButton(
-          icon = Icons.Default.FormatStrikethrough,
-          contentDescription = if (isArabic) "يتوسطه خط" else "Strike-through",
-          selected = activeTool == ReaderTool.STRIKETHROUGH,
-          testTag = "tool_strikethrough",
-          onClick = { onSelectTool(ReaderTool.STRIKETHROUGH) },
-        )
-      }
-      item(key = "shape") {
-        ToolIconButton(
-          icon = Icons.Default.Category,
-          contentDescription =
-            if (isArabic) "أشكال (${activeShapeType.label})" else "Shape (${activeShapeType.label})",
-          selected = activeTool == ReaderTool.SHAPE,
-          testTag = "tool_shape",
-          onClick = {
-            if (activeTool == ReaderTool.SHAPE) showShapePicker = true
-            else onSelectTool(ReaderTool.SHAPE)
-          },
-        )
-      }
-
-      item(key = "div_3") { ToolbarDivider() }
-
-      // Group 4: Text Comment, Sticky Note, Lasso, Eraser, Delete Selection
-      item(key = "text_comment") {
-        ToolIconButton(
-          icon = Icons.Default.AddComment,
-          contentDescription = if (isArabic) "تعليق نصي" else "Text Comment",
-          selected = activeTool == ReaderTool.TEXT_COMMENT,
-          testTag = "tool_text_comment",
-          onClick = { onSelectTool(ReaderTool.TEXT_COMMENT) },
-        )
-      }
-      item(key = "sticky_note") {
-        ToolIconButton(
-          icon = Icons.AutoMirrored.Filled.StickyNote2,
-          contentDescription = if (isArabic) "ملاحظة لاصقة" else "Sticky Note",
-          selected = activeTool == ReaderTool.STICKY_NOTE,
-          testTag = "tool_sticky_note",
-          onClick = { onSelectTool(ReaderTool.STICKY_NOTE) },
-        )
-      }
-      item(key = "lasso") {
-        ToolIconButton(
-          icon = Icons.Default.Gesture,
-          contentDescription = if (isArabic) "تحديد بالحبل" else "Lasso Select & Move",
-          selected = activeTool == ReaderTool.LASSO,
-          testTag = "tool_lasso",
-          onClick = { onSelectTool(ReaderTool.LASSO) },
-        )
-      }
-      item(key = "eraser") {
-        ToolIconButton(
-          icon = Icons.Default.AutoFixNormal,
-          contentDescription = if (isArabic) "ممحاة" else "Eraser",
-          selected = activeTool == ReaderTool.ERASER,
-          testTag = "tool_eraser",
-          onClick = { onSelectTool(ReaderTool.ERASER) },
-        )
-      }
-      if (hasLassoSelection) {
-        item(key = "delete_selected") {
+        // Group 1: Pan / Select
+        item(key = "pan") {
           ToolIconButton(
-            icon = Icons.Default.DeleteSweep,
-            contentDescription = if (isArabic) "حذف المحدد" else "Delete Selected Annotations",
-            selected = true,
-            tintOverride = MaterialTheme.colorScheme.error,
-            testTag = "tool_delete_selected",
-            onClick = onDeleteSelected,
+            icon = Icons.Default.PanTool,
+            label = if (isArabic) "تصفح" else "Select",
+            contentDescription = if (isArabic) "تحريك وتصفح" else "Select & Pan",
+            selected = activeTool == ReaderTool.PAN_SELECT,
+            testTag = "tool_pan",
+            onClick = { onSelectTool(ReaderTool.PAN_SELECT) },
           )
         }
-      }
 
-      item(key = "div_4") { ToolbarDivider() }
+        item(key = "div_1") { ToolbarDivider() }
 
-      // Group 5: Undo / Redo
-      item(key = "undo") {
-        ToolIconButton(
-          icon = Icons.AutoMirrored.Filled.Undo,
-          contentDescription = if (isArabic) "تراجع" else "Undo",
-          selected = false,
-          enabled = canUndo,
-          testTag = "tool_undo",
-          onClick = onUndo,
-        )
-      }
-      item(key = "redo") {
-        ToolIconButton(
-          icon = Icons.AutoMirrored.Filled.Redo,
-          contentDescription = if (isArabic) "إعادة" else "Redo",
-          selected = false,
-          enabled = canRedo,
-          testTag = "tool_redo",
-          onClick = onRedo,
-        )
-      }
-
-      item(key = "div_5") { ToolbarDivider() }
-
-      // Group 6: Palm Rejection & Scroll Lock
-      item(key = "palm_rejection") {
-        ToolIconButton(
-          icon = Icons.Default.Draw,
-          contentDescription =
-            if (stylusOnlyPalmRejection) {
-              if (isArabic) "رفض راحة اليد مفعّل (قلم فقط)" else "Stylus-Only Palm Rejection ON"
-            } else {
-              if (isArabic) "الكتابة بالقلم واللمس" else "Stylus + Touch Ink"
+        // Group 2: 4 Independent Pens + Pen Customization
+        items(penPresets, key = { "pen_${it.slotIndex}" }) { preset ->
+          val tool =
+            when (preset.slotIndex) {
+              0 -> ReaderTool.PEN_1
+              1 -> ReaderTool.PEN_2
+              2 -> ReaderTool.PEN_3
+              else -> ReaderTool.PEN_4
+            }
+          val isSelected = activeTool == tool
+          PenSlotButton(
+            preset = preset,
+            selected = isSelected,
+            isArabic = isArabic,
+            testTag = "tool_pen_${preset.slotIndex + 1}",
+            onClick = {
+              if (isSelected) {
+                editingPenSlot = preset.slotIndex
+              } else {
+                onSelectTool(tool)
+              }
             },
-          selected = stylusOnlyPalmRejection,
-          testTag = "tool_palm_rejection",
-          onClick = onTogglePalmRejection,
-        )
-      }
-      item(key = "scroll_lock") {
-        ToolIconButton(
-          icon = if (scrollLockedForWriting) Icons.Default.Lock else Icons.Default.LockOpen,
-          contentDescription =
-            if (scrollLockedForWriting) {
-              if (isArabic) "قفل التمرير أثناء الكتابة" else "Page Scroll Locked While Writing"
-            } else {
-              if (isArabic) "التمرير مفتوح" else "Page Scroll Unlocked"
+          )
+        }
+
+        item(key = "customize_pen") {
+          ToolIconButton(
+            icon = Icons.Default.Tune,
+            label = if (isArabic) "تخصيص" else "Style",
+            contentDescription = if (isArabic) "تخصيص القلم" else "Customize Pen",
+            selected = false,
+            testTag = "tool_customize_pen",
+            onClick = {
+              if (activeTool == ReaderTool.HIGHLIGHTER) {
+                editingHighlighter = true
+              } else {
+                editingPenSlot = activePenSlot ?: 0
+              }
             },
-          selected = scrollLockedForWriting,
-          testTag = "tool_scroll_lock",
-          onClick = onToggleScrollLock,
+          )
+        }
+
+        item(key = "div_2") { ToolbarDivider() }
+
+        // Group 3: Highlighter, Eraser, Underline, Strikethrough, Shapes
+        item(key = "highlighter") {
+          ToolIconButton(
+            icon = Icons.Default.BorderColor,
+            label = if (isArabic) "تظليل" else "Highlighter",
+            contentDescription = if (isArabic) "قلم التظليل" else "Highlighter",
+            selected = activeTool == ReaderTool.HIGHLIGHTER,
+            tintOverride = Color(highlighterColorArgb).copy(alpha = 1f),
+            testTag = "tool_highlighter",
+            onClick = {
+              if (activeTool == ReaderTool.HIGHLIGHTER) editingHighlighter = true
+              else onSelectTool(ReaderTool.HIGHLIGHTER)
+            },
+          )
+        }
+        item(key = "eraser") {
+          ToolIconButton(
+            icon = Icons.Default.AutoFixNormal,
+            label = if (isArabic) "ممحاة" else "Eraser",
+            contentDescription = if (isArabic) "ممحاة" else "Eraser",
+            selected = activeTool == ReaderTool.ERASER,
+            testTag = "tool_eraser",
+            onClick = { onSelectTool(ReaderTool.ERASER) },
+          )
+        }
+        item(key = "underline") {
+          ToolIconButton(
+            icon = Icons.Default.FormatUnderlined,
+            label = if (isArabic) "تسطير" else "Underline",
+            contentDescription = if (isArabic) "تسطير" else "Underline",
+            selected = activeTool == ReaderTool.UNDERLINE,
+            testTag = "tool_underline",
+            onClick = { onSelectTool(ReaderTool.UNDERLINE) },
+          )
+        }
+        item(key = "strikethrough") {
+          ToolIconButton(
+            icon = Icons.Default.FormatStrikethrough,
+            label = if (isArabic) "شطب" else "Strike",
+            contentDescription = if (isArabic) "يتوسطه خط" else "Strikethrough",
+            selected = activeTool == ReaderTool.STRIKETHROUGH,
+            testTag = "tool_strikethrough",
+            onClick = { onSelectTool(ReaderTool.STRIKETHROUGH) },
+          )
+        }
+        item(key = "shape") {
+          ToolIconButton(
+            icon = Icons.Default.Category,
+            label = if (isArabic) "أشكال" else "Shapes",
+            contentDescription =
+              if (isArabic) "أشكال (${activeShapeType.label})" else "Shapes (${activeShapeType.label})",
+            selected = activeTool == ReaderTool.SHAPE,
+            testTag = "tool_shape",
+            onClick = {
+              if (activeTool == ReaderTool.SHAPE) showShapePicker = true
+              else onSelectTool(ReaderTool.SHAPE)
+            },
+          )
+        }
+        item(key = "lasso") {
+          ToolIconButton(
+            icon = Icons.Default.Gesture,
+            label = if (isArabic) "تحديد" else "Lasso",
+            contentDescription = if (isArabic) "تحديد بالحبل" else "Lasso Select & Move",
+            selected = activeTool == ReaderTool.LASSO,
+            testTag = "tool_lasso",
+            onClick = { onSelectTool(ReaderTool.LASSO) },
+          )
+        }
+
+        item(key = "div_3") { ToolbarDivider() }
+
+        // Group 4: Sticky Notes, Text, Quick Shapes (Arrow, Rectangle, Circle), Delete Selection
+        item(key = "sticky_note") {
+          ToolIconButton(
+            icon = Icons.AutoMirrored.Filled.StickyNote2,
+            label = if (isArabic) "ملاحظة" else "Notes",
+            contentDescription = if (isArabic) "ملاحظة لاصقة" else "Sticky Notes",
+            selected = activeTool == ReaderTool.STICKY_NOTE,
+            tintOverride = Color(0xFFD97706),
+            testTag = "tool_sticky_note",
+            onClick = { onSelectTool(ReaderTool.STICKY_NOTE) },
+          )
+        }
+        item(key = "text_comment") {
+          ToolIconButton(
+            icon = Icons.Default.AddComment,
+            label = if (isArabic) "نص" else "Text",
+            contentDescription = if (isArabic) "تعليق نصي" else "Text Comment",
+            selected = activeTool == ReaderTool.TEXT_COMMENT,
+            testTag = "tool_text_comment",
+            onClick = { onSelectTool(ReaderTool.TEXT_COMMENT) },
+          )
+        }
+        item(key = "shape_arrow") {
+          ToolIconButton(
+            icon = Icons.Default.ArrowOutward,
+            label = if (isArabic) "سهم" else "Arrow",
+            contentDescription = if (isArabic) "رسم سهم" else "Arrow",
+            selected = activeTool == ReaderTool.SHAPE && activeShapeType == ShapeType.ARROW,
+            testTag = "tool_shape_arrow",
+            onClick = { onSelectShapeType(ShapeType.ARROW) },
+          )
+        }
+        item(key = "shape_rect") {
+          ToolIconButton(
+            icon = Icons.Default.CheckBoxOutlineBlank,
+            label = if (isArabic) "مستطيل" else "Rect",
+            contentDescription = if (isArabic) "مستطيل" else "Rectangle",
+            selected = activeTool == ReaderTool.SHAPE && activeShapeType == ShapeType.RECTANGLE,
+            testTag = "tool_shape_rect",
+            onClick = { onSelectShapeType(ShapeType.RECTANGLE) },
+          )
+        }
+        item(key = "shape_circle") {
+          ToolIconButton(
+            icon = Icons.Default.RadioButtonUnchecked,
+            label = if (isArabic) "دائرة" else "Circle",
+            contentDescription = if (isArabic) "دائرة" else "Circle",
+            selected = activeTool == ReaderTool.SHAPE && activeShapeType == ShapeType.OVAL,
+            testTag = "tool_shape_circle",
+            onClick = { onSelectShapeType(ShapeType.OVAL) },
+          )
+        }
+        if (hasLassoSelection) {
+          item(key = "delete_selected") {
+            ToolIconButton(
+              icon = Icons.Default.DeleteSweep,
+              label = if (isArabic) "حذف" else "Delete",
+              contentDescription = if (isArabic) "حذف المحدد" else "Delete Selected Annotations",
+              selected = true,
+              tintOverride = MaterialTheme.colorScheme.error,
+              testTag = "tool_delete_selected",
+              onClick = onDeleteSelected,
+            )
+          }
+        }
+
+        item(key = "div_4") { ToolbarDivider() }
+
+        // Group 5: Undo / Redo
+        item(key = "undo") {
+          ToolIconButton(
+            icon = Icons.AutoMirrored.Filled.Undo,
+            label = if (isArabic) "تراجع" else "Undo",
+            contentDescription = if (isArabic) "تراجع" else "Undo",
+            selected = false,
+            enabled = canUndo,
+            testTag = "tool_undo",
+            onClick = onUndo,
+          )
+        }
+        item(key = "redo") {
+          ToolIconButton(
+            icon = Icons.AutoMirrored.Filled.Redo,
+            label = if (isArabic) "إعادة" else "Redo",
+            contentDescription = if (isArabic) "إعادة" else "Redo",
+            selected = false,
+            enabled = canRedo,
+            testTag = "tool_redo",
+            onClick = onRedo,
+          )
+        }
+
+        if (onZoomOut != null || onZoomIn != null || onFitWidth != null || onFitScreen != null) {
+          item(key = "div_view") { ToolbarDivider() }
+        }
+        if (onZoomOut != null) {
+          item(key = "zoom_out") {
+            ToolIconButton(
+              icon = Icons.Default.ZoomOut,
+              label = if (isArabic) "تصغير" else "Zoom -",
+              contentDescription = if (isArabic) "تصغير" else "Zoom Out",
+              selected = false,
+              testTag = "reader_zoom_out_btn",
+              onClick = onZoomOut,
+            )
+          }
+        }
+        if (onZoomIn != null) {
+          item(key = "zoom_in") {
+            ToolIconButton(
+              icon = Icons.Default.ZoomIn,
+              label = if (isArabic) "تكبير" else "Zoom +",
+              contentDescription = if (isArabic) "تكبير" else "Zoom In",
+              selected = false,
+              testTag = "reader_zoom_in_btn",
+              onClick = onZoomIn,
+            )
+          }
+        }
+        if (onFitWidth != null) {
+          item(key = "fit_width") {
+            ToolIconButton(
+              icon = Icons.Default.WidthFull,
+              label = if (isArabic) "ملء العرض" else "Fit Width",
+              contentDescription = if (isArabic) "ملء العرض" else "Fit Width",
+              selected = fitMode == FitMode.FIT_WIDTH,
+              testTag = "reader_fit_width_btn",
+              onClick = onFitWidth,
+            )
+          }
+        }
+        if (onFitScreen != null) {
+          item(key = "fit_screen") {
+            ToolIconButton(
+              icon = Icons.Default.FitScreen,
+              label = if (isArabic) "ملء الصفحة" else "Fit Page",
+              contentDescription = if (isArabic) "ملء الصفحة" else "Fit Page",
+              selected = fitMode == FitMode.FIT_SCREEN,
+              testTag = "reader_fit_screen_btn",
+              onClick = onFitScreen,
+            )
+          }
+        }
+
+        item(key = "div_5") { ToolbarDivider() }
+
+        // Group 6: Palm Rejection, Scroll Lock & Fullscreen
+        item(key = "palm_rejection") {
+          ToolIconButton(
+            icon = Icons.Default.Draw,
+            label = if (isArabic) "راحة اليد" else "Palm",
+            contentDescription =
+              if (stylusOnlyPalmRejection) {
+                if (isArabic) "رفض راحة اليد مفعّل (قلم فقط)" else "Stylus-Only Palm Rejection ON"
+              } else {
+                if (isArabic) "الكتابة بالقلم واللمس" else "Stylus + Touch Ink"
+              },
+            selected = stylusOnlyPalmRejection,
+            testTag = "tool_palm_rejection",
+            onClick = onTogglePalmRejection,
+          )
+        }
+        item(key = "scroll_lock") {
+          ToolIconButton(
+            icon = if (scrollLockedForWriting) Icons.Default.Lock else Icons.Default.LockOpen,
+            label = if (isArabic) "قفل" else "Lock",
+            contentDescription =
+              if (scrollLockedForWriting) {
+                if (isArabic) "قفل التمرير أثناء الكتابة" else "Page Scroll Locked While Writing"
+              } else {
+                if (isArabic) "التمرير مفتوح" else "Page Scroll Unlocked"
+              },
+            selected = scrollLockedForWriting,
+            testTag = "tool_scroll_lock",
+            onClick = onToggleScrollLock,
+          )
+        }
+        if (onToggleFullScreen != null && !isFullScreen) {
+          item(key = "fullscreen") {
+            ToolIconButton(
+              icon = Icons.Default.Fullscreen,
+              label = if (isArabic) "ملء" else "Full",
+              contentDescription = if (isArabic) "ملء الشاشة" else "Fullscreen",
+              selected = false,
+              testTag = "reader_fullscreen_btn",
+              onClick = onToggleFullScreen,
+            )
+          }
+        }
+      }
+      if (!isFullScreen) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(1.dp)
+              .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
         )
       }
     }
@@ -442,8 +596,8 @@ fun SingleRowStylusToolbar(
 @Composable
 private fun ToolbarDivider() {
   VerticalDivider(
-    modifier = Modifier.height(26.dp).padding(horizontal = 2.dp),
-    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+    modifier = Modifier.height(30.dp).padding(horizontal = 2.dp),
+    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f),
   )
 }
 
@@ -451,53 +605,60 @@ private fun ToolbarDivider() {
 private fun PenSlotButton(
   preset: PenPreset,
   selected: Boolean,
+  isArabic: Boolean,
   testTag: String,
   onClick: () -> Unit,
 ) {
   val bg by
     animateColorAsState(
-      targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+      targetValue = if (selected) Color(preset.colorArgb).copy(alpha = 0.14f) else Color.Transparent,
       label = "penBg",
     )
   val borderColor =
     if (selected) Color(preset.colorArgb)
-    else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+    else Color.Transparent
 
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(10.dp),
     color = bg,
     modifier =
-      Modifier.size(48.dp)
+      Modifier.widthIn(min = 52.dp)
+        .height(48.dp)
         .minimumInteractiveComponentSize()
-        .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+        .then(
+          if (selected) Modifier.border(1.5.dp, borderColor, RoundedCornerShape(10.dp))
+          else Modifier
+        )
         .testTag(testTag)
         .clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = "${preset.name} (${preset.penStyle.label})" },
   ) {
-    Box(contentAlignment = Alignment.Center) {
-      Icon(
-        imageVector = iconForPenStyle(preset.penStyle),
-        contentDescription = null,
-        tint = Color(preset.colorArgb).copy(alpha = preset.opacity.coerceIn(0.4f, 1f)),
-        modifier = Modifier.size(20.dp),
-      )
-      // Bottom color & thickness dot
-      Box(
-        modifier =
-          Modifier.align(Alignment.BottomEnd)
-            .padding(4.dp)
-            .size((6f + (preset.thicknessDp / 3f)).coerceIn(7f, 11f).dp)
-            .clip(CircleShape)
-            .background(Color(preset.colorArgb))
-            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-      )
-      // Slot badge number
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+          imageVector = iconForPenStyle(preset.penStyle),
+          contentDescription = null,
+          tint = Color(preset.colorArgb).copy(alpha = preset.opacity.coerceIn(0.45f, 1f)),
+          modifier = Modifier.size(18.dp),
+        )
+        Icon(
+          imageVector = Icons.Default.ArrowDropDown,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(12.dp),
+        )
+      }
       Text(
-        text = "${preset.slotIndex + 1}",
-        fontSize = 9.sp,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 2.dp),
+        text = if (isArabic) "قلم ${preset.slotIndex + 1}" else "Pen ${preset.slotIndex + 1}",
+        fontSize = 10.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) Color(preset.colorArgb) else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
       )
     }
   }
@@ -506,6 +667,7 @@ private fun PenSlotButton(
 @Composable
 private fun ToolIconButton(
   icon: ImageVector,
+  label: String = "",
   contentDescription: String,
   selected: Boolean,
   enabled: Boolean = true,
@@ -520,22 +682,42 @@ private fun ToolIconButton(
     )
   val tint =
     when {
-      !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
+      !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
       tintOverride != null -> tintOverride
       selected -> MaterialTheme.colorScheme.primary
       else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(10.dp),
     color = bg,
     modifier =
-      Modifier.size(48.dp)
+      Modifier.widthIn(min = 48.dp)
+        .height(48.dp)
         .minimumInteractiveComponentSize()
         .testTag(testTag)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
   ) {
-    Box(contentAlignment = Alignment.Center) {
-      Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(21.dp))
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+    ) {
+      Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
+      if (label.isNotEmpty()) {
+        Text(
+          text = label,
+          fontSize = 10.sp,
+          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+          color =
+            when {
+              !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+              selected -> MaterialTheme.colorScheme.primary
+              else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          maxLines = 1,
+          overflow = TextOverflow.Clip,
+        )
+      }
     }
   }
 }

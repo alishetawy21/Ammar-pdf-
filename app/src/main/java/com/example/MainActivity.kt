@@ -243,7 +243,12 @@ fun SmartPdfRootApp(
 
         Scaffold(
           contentWindowInsets = if (isReaderFullscreen) WindowInsets(0) else WindowInsets.safeDrawing,
-          snackbarHost = { SnackbarHost(snackbarHostState) },
+          snackbarHost = {
+            SnackbarHost(
+              hostState = snackbarHostState,
+              modifier = Modifier.padding(bottom = if (isReaderFullscreen) 78.dp else 0.dp),
+            )
+          },
           topBar = {
             if (!isReaderFullscreen && currentDestination != AppDestination.READER) {
               TopAppBar(
@@ -309,7 +314,7 @@ fun SmartPdfRootApp(
           },
         ) { innerPadding ->
           Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (isExpanded && !isReaderFullscreen) {
+            if (isExpanded && !isReaderFullscreen && currentDestination != AppDestination.READER) {
               NavigationRail(modifier = Modifier.fillMaxHeight()) {
                 Spacer(Modifier.height(6.dp))
                 AppDestination.entries.forEach { dest ->
@@ -376,6 +381,7 @@ fun SmartPdfRootApp(
                 AppDestination.READER ->
                   ReaderScreen(
                     state = state,
+                    ttsState = ttsState,
                     viewModel = viewModel,
                     onNavigate = { currentDestination = it },
                     onBack = { currentDestination = AppDestination.LIBRARY },

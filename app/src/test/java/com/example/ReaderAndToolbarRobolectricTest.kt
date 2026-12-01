@@ -9,14 +9,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import com.example.data.local.AppLanguage
+import com.example.data.local.FitMode
 import com.example.data.local.MedicalSpecialty
 import com.example.data.local.PdfDocumentEntity
 import com.example.data.local.SmartPdfDatabase
 import com.example.pdf.PdfEngine
 import com.example.ui.AppDestination
 import com.example.ui.SmartPdfViewModel
-import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,11 +66,49 @@ class ReaderAndToolbarRobolectricTest {
 
   @Test
   @Config(sdk = [36], qualifiers = "w1024dp-h768dp-land")
-  fun `tablet single row toolbar, pen bottom sheet independence, fullscreen controls, and page navigation work`() {
+  fun `tablet 3-pane screenshot workspace, single row ribbon, ai assistant panel, pen sheet, and fullscreen work`() {
     val (vm, _) = openSamplePdfInReader()
 
-    // Single-row horizontal scrollable annotation toolbar is rendered
+    // 1. Navy top header elements are visible
+    composeTestRule.onNodeWithTag("reader_brand_home_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_doc_switcher_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_medical_study_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_search_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_night_invert_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_settings_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_fullscreen_btn").assertIsDisplayed()
+
+    // 2. Three-pane workspace: left thumbnail rail + right docked AI Assistant panel
+    composeTestRule.onNodeWithTag("reader_thumbnails_rail").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_add_sheet_or_pdf_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("reader_ai_panel").assertIsDisplayed()
+
+    // 3. Docked AI Assistant tabs (Explain, Translate, Read), TTS player, Close & Reopen
+    composeTestRule.onNodeWithTag("ai_panel_tab_explain").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ai_panel_explain_btn").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("ai_panel_translate_listen_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ai_panel_tts_play_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ai_panel_copy_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("ai_panel_share_btn").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("ai_panel_tab_translate").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("ai_panel_translate_run_btn").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("ai_panel_tab_read").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("ai_panel_read_page_btn").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("ai_panel_close_btn").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("reader_open_ai_panel_btn").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("reader_ai_panel").assertIsDisplayed()
+
+    // 4. Single-row horizontal scrollable annotation ribbon
     composeTestRule.onNodeWithTag("stylus_single_row_toolbar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tool_home").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_pan").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_pen_1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_pen_2").assertIsDisplayed()
@@ -78,13 +117,31 @@ class ReaderAndToolbarRobolectricTest {
     composeTestRule.onNodeWithTag("tool_customize_pen").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_highlighter").assertIsDisplayed()
 
-    // Scroll to end of single-row toolbar to verify palm rejection and scroll lock are present
+    // Scroll to end of ribbon for Shapes, Palm Rejection, Scroll Lock
+    composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("tool_shape_arrow"))
+    composeTestRule.onNodeWithTag("tool_shape_arrow").assertIsDisplayed()
     composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("tool_scroll_lock"))
     composeTestRule.onNodeWithTag("tool_scroll_lock").assertIsDisplayed()
     composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("tool_palm_rejection"))
     composeTestRule.onNodeWithTag("tool_palm_rejection").assertIsDisplayed()
 
-    // Scroll back to Pen 1 and tap twice to open modern Pen Customization Bottom Sheet
+    // 5. Fit Screen, Zoom In, Fit Width inside the single-row ribbon work cleanly
+    composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("reader_fit_screen_btn"))
+    composeTestRule.onNodeWithTag("reader_fit_screen_btn").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FitMode.FIT_SCREEN, vm.uiState.value.reader.fitMode)
+
+    composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("reader_zoom_in_btn"))
+    composeTestRule.onNodeWithTag("reader_zoom_in_btn").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(vm.uiState.value.reader.zoomScale > 1.05f)
+
+    composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("reader_fit_width_btn"))
+    composeTestRule.onNodeWithTag("reader_fit_width_btn").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FitMode.FIT_WIDTH, vm.uiState.value.reader.fitMode)
+
+    // 6. Scroll back to Pen 1 and tap twice to open modern Pen Customization Bottom Sheet
     val initialPen2 = vm.uiState.value.prefs.penPresets[1]
     composeTestRule.onNodeWithTag("stylus_toolbar_list").performScrollToNode(hasTestTag("tool_pen_1"))
     composeTestRule.onNodeWithTag("tool_pen_1").performClick()
@@ -95,38 +152,40 @@ class ReaderAndToolbarRobolectricTest {
     composeTestRule.onNodeWithTag("pen_customization_sheet").assertIsDisplayed()
     composeTestRule.onNodeWithTag("pen_config_save_btn").performClick()
     composeTestRule.waitForIdle()
-
-    // Pen 2 remains completely unchanged
     assertEquals(initialPen2, vm.uiState.value.prefs.penPresets[1])
 
-    // Fit Screen, Zoom In/Out, Fit Width controls work
-    composeTestRule.onNodeWithTag("reader_fit_screen_btn").performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(com.example.data.local.FitMode.FIT_SCREEN, vm.uiState.value.reader.fitMode)
-
-    composeTestRule.onNodeWithTag("reader_zoom_in_btn").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    assertTrue(vm.uiState.value.reader.zoomScale > 1.05f)
-
-    composeTestRule.onNodeWithTag("reader_fit_width_btn").performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(com.example.data.local.FitMode.FIT_WIDTH, vm.uiState.value.reader.fitMode)
-
-    // Go-to-page & Next/Prev navigation
+    // 7. Bottom navigation & action bar controls
     composeTestRule.onNodeWithTag("reader_next_page_btn").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, vm.uiState.value.reader.currentPage)
 
-    composeTestRule.onNodeWithTag("reader_page_indicator_btn").performClick()
+    composeTestRule.onNodeWithTag("reader_bookmark_btn").performScrollTo().performClick()
+    composeTestRule.waitUntil(5_000L) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      vm.uiState.value.activeBookmarks.any { it.pageIndex == 1 }
+    }
+    assertTrue(vm.uiState.value.activeBookmarks.any { it.pageIndex == 1 })
+
+    composeTestRule.onNodeWithTag("reader_page_indicator_btn").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("go_to_page_input").performTextReplacement("4")
     composeTestRule.onNodeWithTag("go_to_page_confirm_btn").performClick()
     composeTestRule.waitForIdle()
     assertEquals(3, vm.uiState.value.reader.currentPage)
 
-    // Enter Fullscreen: single-row annotation toolbar & essential navigation capsule remain accessible
-    composeTestRule.onNodeWithTag("reader_fullscreen_btn").performClick()
+    composeTestRule.onNodeWithTag("reader_save_export_btn").performScrollTo().assertIsDisplayed()
+
+    // 8. Night reading invert toggle in navy header
+    composeTestRule.onNodeWithTag("reader_night_invert_btn").performClick()
     composeTestRule.waitForIdle()
+    assertTrue(vm.uiState.value.reader.nightReadingInvert)
+
+    // 9. Enter Fullscreen: single-row annotation toolbar & essential navigation capsule remain accessible
+    composeTestRule.onNodeWithTag("reader_fullscreen_btn").performClick()
+    composeTestRule.waitUntil(5_000L) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      vm.uiState.value.reader.isFullScreen
+    }
     assertTrue(vm.uiState.value.reader.isFullScreen)
     composeTestRule.onNodeWithTag("stylus_single_row_toolbar").assertIsDisplayed()
     composeTestRule.onNodeWithTag("fullscreen_control_capsule").assertIsDisplayed()
@@ -134,7 +193,10 @@ class ReaderAndToolbarRobolectricTest {
 
     // Exit Fullscreen restores standard reader controls
     composeTestRule.onNodeWithTag("reader_exit_fullscreen_btn").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
+    composeTestRule.waitUntil(5_000L) {
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+      !vm.uiState.value.reader.isFullScreen
+    }
     assertFalse(vm.uiState.value.reader.isFullScreen)
     composeTestRule.onNodeWithTag("reader_bottom_page_btn").performScrollTo().assertIsDisplayed()
   }

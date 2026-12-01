@@ -1,8 +1,11 @@
 package com.example.calendar
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.CalendarContract
 import com.example.ai.ExtractedCalendarDraft
 import java.text.SimpleDateFormat
@@ -91,6 +94,45 @@ object CalendarIntegrationHelper {
       }
       eventId
     }
+
+  /**
+   * Schedules a Play-compliant local reminder notification using AlarmManager.setAndAllowWhileIdle
+   * when confirmed by the user and the reminder trigger is in the future.
+   */
+  fun scheduleLocalReminderNotification(context: Context, draft: ExtractedCalendarDraft): Boolean {
+    if (draft.reminderMinutes <= 0) return false
+    val beginMillis = parseEpochMillis(draft.dateIso, draft.startTime)
+    val triggerAt = beginMillis - draft.reminderMinutes * 60_000L
+    if (triggerAt <= System.currentTimeMillis()) return false
+
+    val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+    val requestCode = "${draft.title}_${draft.dateIso}_${draft.startTime}".hashCode()
+    val details =
+      listOfNotNull(
+          "${draft.dateIso} ${draft.startTime}",
+          draft.location.takeIf { it.isNotBlank() },
+        )
+        .joinToString(" · ")
+    val intent =
+      Intent(context, CalendarReminderReceiver::class.java).apply {
+        putExtra(CalendarReminderReceiver.EXTRA_TITLE, draft.title)
+        putExtra(CalendarReminderReceiver.EXTRA_DETAILS, details)
+        putExtra(CalendarReminderReceiver.EXTRA_NOTIF_ID, requestCode)
+      }
+    val pi =
+      PendingIntent.getBroadcast(
+        context,
+        requestCode,
+        intent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+      )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+    } else {
+      am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+    }
+    return true
+  }
 
   private fun queryPrimaryCalendarId(context: Context): Long? {
     val projection =

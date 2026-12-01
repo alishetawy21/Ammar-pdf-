@@ -1,6 +1,10 @@
 package com.example.ai
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -24,18 +28,42 @@ data class TtsPlaybackState(
   val ukEnglishAvailable: Boolean = false,
   val usEnglishAvailable: Boolean = false,
   val arabicAvailable: Boolean = false,
+  val hasAudioFocus: Boolean = false,
   val statusMessage: String = "Initializing speech engine...",
 )
 
 class TtsPronunciationManager(context: Context) {
 
   private val appContext = context.applicationContext
+  private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
   private val _state = MutableStateFlow(TtsPlaybackState())
   val state: StateFlow<TtsPlaybackState> = _state.asStateFlow()
 
   private var tts: TextToSpeech? = null
   private var pendingChunks: List<String> = emptyList()
   private var currentChunkIdx = 0
+  private var focusRequest: AudioFocusRequest? = null
+
+  private val focusChangeListener =
+    AudioManager.OnAudioFocusChangeListener { focusChange ->
+      when (focusChange) {
+        AudioManager.AUDIOFOCUS_LOSS,
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+          if (_state.value.isSpeaking) {
+            pause()
+            _state.update {
+              it.copy(
+                hasAudioFocus = false,
+                statusMessage = "Speech paused due to audio focus interruption.",
+              )
+            }
+          }
+        }
+        AudioManager.AUDIOFOCUS_GAIN -> {
+          _state.update { it.copy(hasAudioFocus = true) }
+        }
+      }
+    }
 
   init {
     tts =
@@ -102,6 +130,7 @@ class TtsPronunciationManager(context: Context) {
             currentChunkIdx = nextIdx
             speakCurrentChunk()
           } else {
+            abandonAudioFocus()
             _state.update {
               it.copy(
                 isSpeaking = false,
@@ -115,6 +144,7 @@ class TtsPronunciationManager(context: Context) {
 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) {
+          abandonAudioFocus()
           _state.update {
             it.copy(
               isSpeaking = false,
@@ -149,6 +179,7 @@ class TtsPronunciationManager(context: Context) {
       _state.update { it.copy(statusMessage = "TTS engine is still initializing.") }
       return
     }
+    requestAudioFocus()
     if (localeTagOverride != null) {
       applyLocaleInternal(localeTagOverride)
     }
@@ -178,10 +209,12 @@ class TtsPronunciationManager(context: Context) {
     if (!_state.value.isSpeaking) return
     _state.update { it.copy(isSpeaking = false, isPaused = true) }
     tts?.stop()
+    abandonAudioFocus()
   }
 
   fun resume() {
     if (!_state.value.isPaused || pendingChunks.isEmpty()) return
+    requestAudioFocus()
     _state.update { it.copy(isSpeaking = true, isPaused = false) }
     speakCurrentChunk()
   }
@@ -190,6 +223,7 @@ class TtsPronunciationManager(context: Context) {
     pendingChunks = emptyList()
     currentChunkIdx = 0
     tts?.stop()
+    abandonAudioFocus()
     _state.update {
       it.copy(
         isSpeaking = false,
@@ -205,6 +239,48 @@ class TtsPronunciationManager(context: Context) {
     tts?.stop()
     tts?.shutdown()
     tts = null
+    abandonAudioFocus()
+  }
+
+  private fun requestAudioFocus(): Boolean {
+    val am = audioManager ?: return false
+    val result =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val req =
+          focusRequest
+            ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+              .setAudioAttributes(
+                AudioAttributes.Builder()
+                  .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                  .build()
+              )
+              .setOnAudioFocusChangeListener(focusChangeListener)
+              .build()
+              .also { focusRequest = it }
+        am.requestAudioFocus(req)
+      } else {
+        @Suppress("DEPRECATION")
+        am.requestAudioFocus(
+          focusChangeListener,
+          AudioManager.STREAM_MUSIC,
+          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+        )
+      }
+    val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    _state.update { it.copy(hasAudioFocus = granted) }
+    return granted
+  }
+
+  private fun abandonAudioFocus() {
+    val am = audioManager ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      focusRequest?.let { am.abandonAudioFocusRequest(it) }
+    } else {
+      @Suppress("DEPRECATION")
+      am.abandonAudioFocus(focusChangeListener)
+    }
+    _state.update { it.copy(hasAudioFocus = false) }
   }
 
   private fun speakCurrentChunk() {

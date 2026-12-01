@@ -263,6 +263,11 @@ class SmartPdfCoreTests {
       assertEquals("Arabic", arState.translationSourceLang)
       assertEquals("English", arState.translationTargetLang)
 
+      // Docked AI panel offline explanation generation
+      vm.explainCurrentPageInPanel()
+      val explained = awaitCondition { it.reader.aiPanelExplanation.isNotBlank() }
+      assertTrue(explained.reader.aiPanelExplanation.isNotBlank())
+
       collector.cancel()
     }
 }

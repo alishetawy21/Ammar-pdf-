@@ -26,7 +26,6 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,7 +41,8 @@ class PdfEngine(private val context: Context) {
 
   private val pdfBoxInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
   private val renderMutex = Mutex()
-  private val textCache = ConcurrentHashMap<String, String>()
+  private val textCache = LruCache<String, String>(350)
+  private val aspectRatioCache = LruCache<String, Float>(600)
 
   private val bitmapCache: LruCache<String, Bitmap> by lazy {
     val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
@@ -193,6 +193,8 @@ class PdfEngine(private val context: Context) {
           renderer = PdfRenderer(pfd)
           if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withLock null
           page = renderer.openPage(pageIndex)
+          val ratio = (page.width.toFloat() / page.height.coerceAtLeast(1).toFloat()).coerceIn(0.35f, 2.5f)
+          aspectRatioCache.put("${filePath}#${pageIndex}", ratio)
           val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
           val outHeight = (clampedWidth * aspect).toInt().coerceIn(100, 3400)
           val bitmap = Bitmap.createBitmap(clampedWidth, outHeight, Bitmap.Config.ARGB_8888)
@@ -218,10 +220,46 @@ class PdfEngine(private val context: Context) {
       }
     }
 
+  suspend fun getPageAspectRatio(filePath: String, pageIndex: Int): Float =
+    withContext(Dispatchers.IO) {
+      val key = "${filePath}#${pageIndex}"
+      aspectRatioCache.get(key)?.let { return@withContext it }
+      val file = File(filePath)
+      if (!file.exists()) return@withContext 0.707f
+      var pfd: ParcelFileDescriptor? = null
+      var renderer: PdfRenderer? = null
+      var page: PdfRenderer.Page? = null
+      val ratio =
+        try {
+          pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+          renderer = PdfRenderer(pfd)
+          if (pageIndex in 0 until renderer.pageCount) {
+            page = renderer.openPage(pageIndex)
+            (page.width.toFloat() / page.height.coerceAtLeast(1).toFloat()).coerceIn(0.35f, 2.5f)
+          } else {
+            0.707f
+          }
+        } catch (_: Throwable) {
+          0.707f
+        } finally {
+          runCatching { page?.close() }
+          runCatching { renderer?.close() }
+          runCatching { pfd?.close() }
+        }
+      aspectRatioCache.put(key, ratio)
+      ratio
+    }
+
+  fun cacheExtractedPageText(filePath: String, pageIndex: Int, text: String) {
+    if (text.isNotBlank()) {
+      textCache.put("${filePath}#${pageIndex}", text)
+    }
+  }
+
   suspend fun extractPageText(filePath: String, pageIndex: Int): String =
     withContext(Dispatchers.IO) {
       val key = "${filePath}#${pageIndex}"
-      textCache[key]?.let { return@withContext it }
+      textCache.get(key)?.let { return@withContext it }
 
       val file = File(filePath)
       if (!file.exists()) return@withContext ""
@@ -230,6 +268,11 @@ class PdfEngine(private val context: Context) {
       runCatching {
           PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             if (pageIndex < 0 || pageIndex >= doc.numberOfPages) return@use ""
+            val page = doc.getPage(pageIndex)
+            val box = page.cropBox ?: page.mediaBox
+            if (box != null && box.height > 0f) {
+              aspectRatioCache.put(key, (box.width / box.height).coerceIn(0.35f, 2.5f))
+            }
             val stripper =
               PDFTextStripper().apply {
                 startPage = pageIndex + 1
@@ -239,7 +282,7 @@ class PdfEngine(private val context: Context) {
           }
         }
         .getOrDefault("")
-        .also { textCache[key] = it }
+        .also { textCache.put(key, it) }
     }
 
   suspend fun extractFullText(filePath: String, maxPages: Int = 30): String =
@@ -278,11 +321,11 @@ class PdfEngine(private val context: Context) {
           for (i in 0 until doc.numberOfPages) {
             val key = "${filePath}#${i}"
             val pageText =
-              textCache[key]
+              textCache.get(key)
                 ?: run {
                   stripper.startPage = i + 1
                   stripper.endPage = i + 1
-                  stripper.getText(doc).trim().also { textCache[key] = it }
+                  stripper.getText(doc).trim().also { textCache.put(key, it) }
                 }
             val lowerPage = pageText.lowercase()
             val firstIdx = lowerPage.indexOf(lowerQuery)
@@ -306,8 +349,13 @@ class PdfEngine(private val context: Context) {
       results
     }
 
+  fun clearLowMemoryCaches() {
+    bitmapCache.evictAll()
+  }
+
   fun clearCacheForDocument(filePath: String) {
-    textCache.keys.filter { it.startsWith("$filePath#") }.forEach { textCache.remove(it) }
+    textCache.snapshot().keys.filter { it.startsWith("$filePath#") }.forEach { textCache.remove(it) }
+    aspectRatioCache.snapshot().keys.filter { it.startsWith("$filePath#") }.forEach { aspectRatioCache.remove(it) }
     val keysToRemove = bitmapCache.snapshot().keys.filter { it.startsWith("${filePath}_") }
     keysToRemove.forEach { bitmapCache.remove(it) }
   }
